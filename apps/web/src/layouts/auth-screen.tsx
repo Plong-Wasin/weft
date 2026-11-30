@@ -132,7 +132,7 @@ export function AuthScreen({ api, inviteToken, onSignedIn, languageSwitch, minPa
       {mode === "sign-up" && <PasswordField label={translate("auth.confirmPassword")} value={confirmPassword} onChange={setConfirmPassword} visible={showPassword} onToggle={() => setShowPassword(!showPassword)} autoComplete="new-password" invalid={mismatch} describedBy="password-mismatch" />}
       {mismatch && <p id="password-mismatch" role="status" className="-mt-2 text-sm text-destructive">{translate("auth.passwordMismatch")}</p>}
       {mode === "sign-in" && <Button variant="ghost" size="sm" type="button" disabled={pending} className="-mr-3 -mt-2 justify-self-end text-muted-foreground underline underline-offset-4 pointer-coarse:min-h-11" onClick={() => { if (pendingRef.current) return; setError(null); setMode("forgot"); }}>{translate("auth.forgotPassword")}</Button>}
-      <Button disabled={pending} className={primaryButton}>{translate(mode === "sign-up" ? "auth.signUp" : "auth.signIn")}</Button>
+      <Button variant="primary" disabled={pending} className={primaryButton}>{translate(mode === "sign-up" ? "auth.signUp" : "auth.signIn")}</Button>
     </form>}
     {error && <p role="alert" className="mt-4 text-sm text-destructive">{error}</p>}
     {/* The other mode is a full-width secondary button under the form (not small text), so a first-run admin who lands on Sign in finds "Create account". */}
@@ -201,7 +201,7 @@ function ForgotPasswordForm({ api, emailEnabled, languageSwitch, onBack }: { api
           <p className="mt-4 text-sm text-muted-foreground">{translate("auth.forgotHelp")}</p>
           <form onSubmit={submit} aria-busy={pending} className="mt-6 grid gap-4">
             <label className="grid gap-1.5 text-sm font-medium text-muted-foreground">{translate("auth.email")}<Input className={fieldClass} required type="email" autoComplete="email" placeholder={translate("auth.emailPlaceholder")} value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-            <Button disabled={pending} className={primaryButton}>{translate("auth.forgotSubmit")}</Button>
+            <Button variant="primary" disabled={pending} className={primaryButton}>{translate("auth.forgotSubmit")}</Button>
           </form>
           {error && <p role="alert" className="mt-4 text-sm text-destructive">{error}</p>}
         </>}

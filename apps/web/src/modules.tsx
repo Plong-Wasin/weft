@@ -359,7 +359,7 @@ export function ModuleDetailPage({ workspaceId, workspaceSlug, projectKey, proje
         </PropertyRow>
         <PropertyRow icon={<Users aria-hidden size={15} />} label={t("modules.members")}>
           <MultiSelect label={t("modules.members")} readOnly={!editable} selected={module.memberIds}
-            summary={module.memberIds.length === 0 ? <span className="text-muted-foreground">{t("modules.noMembers")}</span> : <span className="flex items-center gap-1">{module.memberIds.slice(0, 3).map((id) => <Avatar key={id} name={nameOf(id)} id={id} agent={people.find((person) => person.userId === id)?.isAgent} />)}<span className="max-w-32 thai-room truncate">{module.memberIds.map(nameOf).join(", ")}</span></span>}
+            summary={module.memberIds.length === 0 ? <span className="text-muted-foreground">{t("modules.noMembers")}</span> : <span className="flex min-w-0 items-center gap-1"><span className="flex shrink-0 items-center gap-1">{module.memberIds.slice(0, 3).map((id) => <Avatar key={id} name={nameOf(id)} id={id} agent={people.find((person) => person.userId === id)?.isAgent} />)}</span><span className="min-w-0 max-w-32 thai-room truncate">{module.memberIds.map(nameOf).join(", ")}</span></span>}
             options={people.map((person) => ({ id: person.userId, name: person.name, icon: <Avatar name={person.name} id={person.userId} agent={person.isAgent} /> }))}
             onToggle={(id, on) => void patch({ memberIds: on ? [...module.memberIds, id] : module.memberIds.filter((other) => other !== id) })} />
         </PropertyRow>

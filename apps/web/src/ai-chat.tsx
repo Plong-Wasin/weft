@@ -352,8 +352,8 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
       <ol aria-live="polite" className="mx-auto flex max-w-3xl list-none flex-col gap-6 p-0">
         {messages.length === 0 && <li className="grid gap-2 py-6">
           <p className="m-0 text-14 font-medium text-muted-foreground">{translate("ai.suggest.heading")}</p>
-          <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
-            {([1, 2, 3, 4] as const).map((n) => <li key={n}><Button type="button" onClick={() => { setInput(translate(`ai.suggest.${n}`)); composerRef.current?.focus(); }} className="w-full border border-border bg-card py-2 text-left text-foreground hover:bg-accent">{translate(`ai.suggest.${n}`)}</Button></li>)}
+          <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-2 p-0 sm:grid-cols-2">
+            {([1, 2, 3, 4] as const).map((n) => <li key={n}><Button type="button" onClick={() => { setInput(translate(`ai.suggest.${n}`)); composerRef.current?.focus(); }} className="h-auto min-h-9 w-full justify-start whitespace-normal border border-border bg-card py-2 text-left [overflow-wrap:anywhere] text-foreground hover:bg-accent">{translate(`ai.suggest.${n}`)}</Button></li>)}
           </ul>
         </li>}
         {messages.map((message, index) => {

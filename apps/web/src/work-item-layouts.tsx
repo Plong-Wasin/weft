@@ -466,7 +466,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
       case "priority": return <SingleSelect label={t("workItems.priority")} iconOnly={iconOnly || (compact && item.priority === "none")} quiet={rowQuiet} summary={t(`workItems.priority.${item.priority}`)} display={rowQuiet && item.priority === "none" && !iconOnly ? "—" : undefined} value={item.priority} readOnly={readOnly} icon={<PriorityIcon priority={item.priority} />} hideIconOnlyTextOnPhone={iconOnly}
           options={priorityOrder.map((id) => ({ id, name: t(`workItems.priority.${id}`), icon: <PriorityIcon priority={id} /> }))} onSelect={(priority) => void change(item, { priority })} />;
       case "assignee": return <MultiSelect label={t("workItems.assignees")} readOnly={readOnly} selected={assignees} quiet={rowQuiet} searchAlways onOpen={() => { void action<Person[]>("list_project_members", { projectId }).then((rows) => rows && setPeople(rows)); }} icon={assignees.length === 0 ? <Users aria-hidden size={14} className="text-muted-foreground" /> : undefined}
-          summary={assignees.length === 0 ? rowQuiet ? <span className="text-muted-foreground">—</span> : compact ? <span className="hidden text-11 max-sm:inline">{t("workItems.noAssignee")}</span> : <span className="text-muted-foreground">{t("workItems.noAssignee")}</span> : <span className="flex items-center -space-x-1">{assignees.slice(0, 3).map((id) => <Avatar key={id} name={personName(id)} id={id} agent={isAgentId(id)} />)}{assignees.length > 3 && <span className="pl-2 text-12">+{formatNumber(assignees.length - 3)}</span>}</span>}
+          summary={assignees.length === 0 ? rowQuiet ? <span className="text-muted-foreground">—</span> : compact ? <span className="hidden text-11 max-sm:inline">{t("workItems.noAssignee")}</span> : <span className="text-muted-foreground">{t("workItems.noAssignee")}</span> : <span className="flex items-center -space-x-1">{assignees.slice(0, 2).map((id) => <Avatar key={id} name={personName(id)} id={id} agent={isAgentId(id)} />)}{assignees.length > 2 && <span className="shrink-0 pl-2 text-12">+{formatNumber(assignees.length - 2)}</span>}</span>}
           options={people.map((person) => ({ id: person.userId, name: person.name, icon: <Avatar name={person.name} id={person.userId} agent={person.isAgent} />, isAgent: person.isAgent, codeCapable: person.codeCapable, hasAccess: person.hasAccess, accessReason: accessReasonText(person) }))}
           onToggle={(id, on) => void change(item, { assigneeIds: on ? [...assignees, id] : assignees.filter((other) => other !== id) })} />;
       case "labels": {
@@ -501,7 +501,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     : property === "assignee" ? item.assigneeIds.length === 0 : property === "labels" ? item.labelIds.length === 0 : property === "dates" ? !item.startDate && !item.dueDate
     : property === "cycle" ? !cycleOf[item.id] : property === "modules" ? (modulesOf[item.id] ?? []).length === 0 : false;
   /** Reserve stable tracks for each visible property; shed dates, modules and cycle before the title loses room. */
-  const slotRem: Record<string, number> = { state: 6.5, priority: 5.75, estimate: 4, labels: 7, cycle: 6, modules: 5, dates: 8.5, assignee: 5 };
+  const slotRem: Record<string, number> = { state: 6.5, priority: 5.75, estimate: 4, labels: 7, cycle: 6, modules: 5, dates: 8.5, assignee: 6.5 };
   const allListProperties = (["estimate", "labels", "cycle", "modules", "dates", "assignee"] as const).filter((property) => listShows(property));
   const leadingProperties = (["priority", "state"] as const).filter((property) => listShows(property));
   const gapPx = 8;
@@ -911,11 +911,11 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
         const open = empty ? expandedEmpty.includes(group.key) || quick === group.key : !collapsed.includes(group.key);
         const name = params.group === "none" ? "" : groupLabel(group.key);
         return <section key={group.key} aria-label={params.group === "none" ? undefined : name}>
-          {params.group !== "none" && <div className={cn("mx-1 my-1 flex items-center gap-2 border-b border-border bg-muted px-3 py-1.5", phoneToolbar && "phone-layout:my-0 phone-layout:py-0")}>
-            <Button variant="ghost" type="button" aria-expanded={open} aria-label={`${t("layout.toggleGroup")}: ${name}`} className="flex flex-1 items-center justify-start gap-2 bg-transparent p-0 text-left font-medium text-foreground hover:bg-transparent max-[360px]:h-auto max-[360px]:min-h-9 max-[360px]:min-w-0 max-[360px]:whitespace-normal max-[360px]:[&_svg]:shrink-0 phone-layout:min-h-11"
+          {params.group !== "none" && <div className={cn("mx-1 my-1 flex min-w-0 items-center gap-2 border-b border-border bg-muted px-3 py-1.5", phoneToolbar && "phone-layout:my-0 phone-layout:py-0")}>
+            <Button variant="ghost" type="button" aria-expanded={open} aria-label={`${t("layout.toggleGroup")}: ${name}`} className="flex h-auto min-h-9 min-w-0 flex-1 shrink items-center justify-start gap-2 whitespace-normal bg-transparent p-0 text-left font-medium text-foreground hover:bg-transparent [&_svg]:shrink-0 phone-layout:min-h-11"
               onClick={() => empty ? (open ? (setExpandedEmpty(expandedEmpty.filter((key) => key !== group.key)), quick === group.key && setQuick(null)) : setExpandedEmpty([...expandedEmpty, group.key])) : setCollapsed(open ? [...collapsed, group.key] : collapsed.filter((key) => key !== group.key))}>
               {open ? <ChevronDown aria-hidden size={14} className="text-muted-foreground" /> : <ChevronRight aria-hidden size={14} className="text-muted-foreground" />}
-              {groupIcon(group.key)}<span className="max-[360px]:[overflow-wrap:anywhere]">{name}</span><span className="text-13 font-normal text-muted-foreground max-[360px]:shrink-0">{formatNumber(group.items.length)}</span>
+              {groupIcon(group.key)}<span className="min-w-0 [overflow-wrap:anywhere]">{name}</span><span className="shrink-0 text-13 font-normal text-muted-foreground">{formatNumber(group.items.length)}</span>
             </Button>
             {canCreate && canWrite && <Button variant="ghost" type="button" aria-label={t("layout.addToGroup").replace("{group}", name)} title={t("layout.addToGroup").replace("{group}", name)} className="inline-flex items-center gap-1 rounded-md bg-transparent p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
               onClick={() => { setCollapsed(collapsed.filter((key) => key !== group.key)); setExpandedEmpty(expandedEmpty.includes(group.key) ? expandedEmpty : [...expandedEmpty, group.key]); setQuick(group.key); setQuickTitle(""); }}><Plus aria-hidden size={14} /><span className="hidden text-11 max-sm:inline">{t("layout.addShort")}</span></Button>}
@@ -926,10 +926,10 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
               const subOpen = !collapsed.includes(key);
               const subName = labelFor(subGroup, sub.key);
               return <section key={sub.key} aria-label={subName} className="border-b border-border">
-                <div className="flex items-center gap-2 bg-card px-6 py-2">
-                  <Button variant="ghost" type="button" aria-expanded={subOpen} aria-label={`${t("layout.toggleGroup")}: ${subName}`} className="flex flex-1 items-center gap-2 bg-transparent p-0 text-left font-medium text-muted-foreground hover:bg-transparent"
+                <div className="flex min-w-0 items-center gap-2 bg-card px-6 py-2">
+                  <Button variant="ghost" type="button" aria-expanded={subOpen} aria-label={`${t("layout.toggleGroup")}: ${subName}`} className="flex h-auto min-w-0 flex-1 shrink items-center gap-2 whitespace-normal [&_svg]:shrink-0 bg-transparent p-0 text-left font-medium text-muted-foreground hover:bg-transparent"
                     onClick={() => setCollapsed(subOpen ? [...collapsed, key] : collapsed.filter((value) => value !== key))}>
-                    {subOpen ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}{groupIconFor(subGroup, sub.key)}<span>{subName}</span><span className="text-12 font-normal text-muted-foreground">{formatNumber(sub.items.length)}</span>
+                    {subOpen ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}{groupIconFor(subGroup, sub.key)}<span className="min-w-0 [overflow-wrap:anywhere]">{subName}</span><span className="shrink-0 text-12 font-normal text-muted-foreground">{formatNumber(sub.items.length)}</span>
                   </Button>
                 </div>
                 {subOpen && <ul className="m-0 list-none p-0">{sub.items.map((item) => rowOf(items.find((row) => row.id === item.id)!))}</ul>}

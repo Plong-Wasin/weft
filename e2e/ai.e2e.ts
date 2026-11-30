@@ -159,9 +159,12 @@ try {
   check(afterGrow <= 2, `a taller composer hid the newest message (${afterGrow}px from the end)`);
   // Review shots: long answer with a long draft, Thai text, phone width and dark theme.
   const longShots = reviewShots("19-ai-scroll-composer");
+  await page.evaluate(() => { const box = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!; box.querySelectorAll("ol > li:not([data-role])").forEach((node) => node.remove()); box.scrollTop = box.scrollHeight; });
+  const settleTheme = () => page.evaluate(async () => { await Promise.allSettled(document.getAnimations().map((animation) => animation.finished)); await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
   await saveShot(page, { path: `${longShots}/long-draft-1440-light.png` });
   const theme = await page.locator("html").getAttribute("data-theme");
   await page.locator("html").evaluate((root) => root.setAttribute("data-theme", "dark"));
+  await settleTheme();
   await saveShot(page, { path: `${longShots}/long-draft-1440-dark.png` });
   await page.locator("html").evaluate((root, value) => value ? root.setAttribute("data-theme", value) : root.removeAttribute("data-theme"), theme);
   await composer.fill("[00:00:00] **Speaker 1**: เออตัวที่สองคือตัวนั้นพี่ดีใจมากนะตอนที่นั่งเป็นกรรมการของไอตัวตัวอันเนี้ยครับ AI Short Case อ่ะ มันมียี่สิบกว่ายี่สิบยี่สิบสามกลุ่ม แต่ของฝั่งชุดแรกเลยของฝั่ง IT พี่ปรึกษาว่าเราที่เราเสนอมาเจ๋งอยู่แล้วนะ เนี่ยครับ\n\n[00:00:27] **Speaker 1**: ที่น้องๆทำกันมาเนี่ยตั้งแต่จ๊อบเนี่ยจริงๆมันสามอันมาปลั๊กกัน\n\n[00:00:42] **Speaker 2**: จ๊อบลาออกไปแล้ว");
@@ -173,6 +176,7 @@ try {
   await composer.fill("");
   await page.goto(`${web}/${slug}/ai`);
   await composer.waitFor();
+  await page.getByRole("button", { name: translate("ai.webSearch") }).waitFor();
   await saveShot(page, { path: `${longShots}/empty-390.png` });
   await page.setViewportSize({ width: 1440, height: 900 });
   await saveShot(page, { path: `${longShots}/empty-1440.png` });

@@ -410,7 +410,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
       </ol>
     </div>
     {error && <p role="alert" className="px-4 text-14 text-destructive">{translate(error.message.includes("rate_limited") ? "ai.rateLimited" : "ai.failed")}</p>}
-    <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+    <div className="w-full px-4 pb-2"><div className="mx-auto w-full max-w-3xl">
       <Card as="form" ref={composerForm} onSubmit={(event) => { event.preventDefault(); const text = input.trim(); if (!text || busy) return; setInput(""); send(text); }} className="rounded-2xl p-3 shadow-sm sm:p-4">
         <span title={translate("ai.contextHint")} className="mb-2 flex w-fit max-w-full items-center gap-1.5 thai-room truncate rounded-md border border-border px-2 py-1 text-14 text-foreground"><span className="sr-only">{translate("ai.contextPill")}: </span>{pill}</span>
         <label className="sr-only" htmlFor={`composer-${chatId}`}>{translate("ai.message")}</label>
@@ -426,7 +426,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
               event.currentTarget.form?.requestSubmit();
             }
           }}
-          className="block max-h-[40dvh] min-h-[4.5rem] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-16 text-foreground outline-none placeholder:text-muted-foreground" />
+          className="-mx-2 block max-h-[40dvh] min-h-[4.5rem] w-[calc(100%+1rem)] resize-none overflow-y-auto border-0 bg-transparent px-2 py-0 text-16 text-foreground outline-none placeholder:text-muted-foreground" />
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <select value={mode} onChange={(event) => setMode(event.target.value as ChatMode)} aria-label={translate("ai.mode")} title={translate("ai.mode.hint")} className="pl-2 pr-7 py-1 text-14 text-foreground">
@@ -440,7 +440,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
         </div>
       </Card>
       <p className="py-2 text-center text-12 text-muted-foreground">{translate("ai.disclaimer")}</p>
-    </div>
+    </div></div>
   </section>;
 }
 

@@ -69,8 +69,6 @@ describe("e2e shutdown", () => {
     const sleeper = 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)';
     const detached = `
       import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chromium } from "playwright";
       const start = () => spawn(process.execPath, ["-e", ${JSON.stringify(sleeper)}], { detached: true, stdio: "ignore" });
       process.on("SIGTERM", () => console.log("late", start().pid));
       console.log("ready", process.pid);
@@ -78,14 +76,10 @@ import { chromium } from "playwright";
     `;
     const launcher = `
       import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chromium } from "playwright";
       spawn(process.execPath, ["-e", ${JSON.stringify(detached)}], { detached: true, stdio: ["ignore", 1, 2] }).unref();
     `;
     const flowScript = `
       import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chromium } from "playwright";
       spawn(process.execPath, ["-e", ${JSON.stringify(launcher)}], { stdio: ["ignore", 1, 2] });
       process.on("SIGTERM", () => {});
       setInterval(() => {}, 1000);
@@ -130,8 +124,6 @@ import { chromium } from "playwright";
     const sibling = Bun.spawn(["bun", "-e", childScript], { stdout: "ignore", stderr: "ignore" });
     const fixture = `
       import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chromium } from "playwright";
       const child = spawn(process.execPath, ["-e", ${JSON.stringify(childScript)}], { detached: true, stdio: "ignore" });
       child.on("spawn", () => console.log(child.pid));
       setInterval(() => {}, 1000);

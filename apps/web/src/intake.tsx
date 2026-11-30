@@ -61,7 +61,7 @@ const statusTone: Record<Outcome, string> = {
   pending: "bg-amber-500/10 text-amber-700 dark:text-amber-400", snoozed: "bg-background text-muted-foreground", accepted: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
   rejected: "bg-destructive/10 text-destructive", duplicate: "bg-background text-muted-foreground",
 };
-const primaryButton = "bg-[var(--primary)] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50";
+const primaryButton = "font-medium disabled:opacity-50";
 const quietButton = "border border-border bg-card font-medium text-foreground hover:bg-accent disabled:opacity-50";
 const iconButton = "grid size-9 place-items-center border border-border bg-card p-0 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
 const field = "w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-14 text-foreground";
@@ -165,8 +165,8 @@ function SubmitModal({ action, workspaceId, projectId, onClose, onSubmitted }: {
           <SelectContent>{["none", "urgent", "high", "medium", "low"].map((value) => <SelectItem key={value} value={value}><SelectItemText>{t(`workItems.priority.${value}`)}</SelectItemText></SelectItem>)}</SelectContent>
         </Select>
       </label>
-      <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.assignees")}</span><MultiSelect label={t("workItems.assignees")} searchAlways selected={assigneeIds} summary={<span>{assigneeIds.length ? assigneeIds.map((id) => people.find((person) => person.userId === id)?.name ?? id).join(", ") : t("workItems.noAssignee")}</span>} options={people.map((person) => ({ id: person.userId, name: person.name, isAgent: person.isAgent, hasAccess: person.hasAccess }))} onToggle={(id, on) => setAssigneeIds(on ? [...assigneeIds, id] : assigneeIds.filter((value) => value !== id))} /></div>
-      <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.labels")}</span><MultiSelect label={t("workItems.labels")} searchAlways selected={labelIds} summary={<span>{labelIds.length ? labelIds.map((id) => labels.find((label) => label.id === id)?.name).filter(Boolean).join(", ") : t("workItems.noLabels")}</span>} options={labels.map((label) => ({ id: label.id, name: label.name }))} onToggle={(id, on) => setLabelIds(on ? [...labelIds, id] : labelIds.filter((value) => value !== id))} /></div>
+      <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.assignees")}</span><MultiSelect label={t("workItems.assignees")} searchAlways selected={assigneeIds} summary={<span className="min-w-0 max-w-48 thai-room truncate">{assigneeIds.length ? assigneeIds.map((id) => people.find((person) => person.userId === id)?.name ?? id).join(", ") : t("workItems.noAssignee")}</span>} options={people.map((person) => ({ id: person.userId, name: person.name, isAgent: person.isAgent, hasAccess: person.hasAccess }))} onToggle={(id, on) => setAssigneeIds(on ? [...assigneeIds, id] : assigneeIds.filter((value) => value !== id))} /></div>
+      <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.labels")}</span><MultiSelect label={t("workItems.labels")} searchAlways selected={labelIds} summary={<span className="min-w-0 max-w-48 thai-room truncate">{labelIds.length ? labelIds.map((id) => labels.find((label) => label.id === id)?.name).filter(Boolean).join(", ") : t("workItems.noLabels")}</span>} options={labels.map((label) => ({ id: label.id, name: label.name }))} onToggle={(id, on) => setLabelIds(on ? [...labelIds, id] : labelIds.filter((value) => value !== id))} /></div>
       <label className="grid gap-1 text-13 text-muted-foreground">{t("workItems.dueDate")}<DatePicker label={t("workItems.dueDate")} value={dueDate} field="due" onChange={setDueDate} /></label>
       <input ref={picker} hidden type="file" multiple data-testid="intake-attach-input" onChange={(event) => { const selected = Array.from(event.currentTarget.files ?? []); setFiles((current) => [...current, ...selected]); event.currentTarget.value = ""; }} />
       <div className="grid gap-1"><Button type="button" className={quietButton} onClick={() => picker.current?.click()}>{t("assets.attach")}</Button>{files.map((file, index) => <span key={`${file.name}-${index}`} className="text-13 text-muted-foreground">{file.name}</span>)}</div>
@@ -175,7 +175,7 @@ function SubmitModal({ action, workspaceId, projectId, onClose, onSubmitted }: {
       {note && <p role="alert" className="m-0 text-13 text-destructive">{note}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" className={quietButton} disabled={submitting} onClick={onClose}>{t("intake.cancel")}</Button>
-        <Button className={primaryButton} disabled={submitting}>{t("intake.submit")}</Button>
+        <Button variant="primary" className={primaryButton} disabled={submitting}>{t("intake.submit")}</Button>
       </div>
       </fieldset>
     </form>
@@ -200,7 +200,7 @@ function SnoozeModal({ onClose, onSnooze }: { onClose: () => void; onSnooze: (ti
       </div>
       <div className="flex justify-end gap-2">
         <Button type="button" className={quietButton} onClick={onClose}>{t("intake.cancel")}</Button>
-        <Button className={primaryButton} disabled={!till}>{t("intake.snooze")}</Button>
+        <Button variant="primary" className={primaryButton} disabled={!till}>{t("intake.snooze")}</Button>
       </div>
     </form>
   </Modal>;
@@ -232,7 +232,7 @@ function AcceptModal({ action, projectId, onClose, onAccept }: { action: Call; p
       </label>
       <div className="flex justify-end gap-2">
         <Button type="button" className={quietButton} onClick={onClose}>{t("intake.cancel")}</Button>
-        <Button className={primaryButton} disabled={!stateId}>{t("intake.accept")}</Button>
+        <Button variant="primary" className={primaryButton} disabled={!stateId}>{t("intake.accept")}</Button>
       </div>
     </form>
   </Modal>;
@@ -257,7 +257,7 @@ function DuplicateModal({ action, workspaceId, item, onClose, onPick }: { action
       {failed && <p role="alert" className="m-0 text-13 text-destructive">{t("intake.failed")}</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" className={quietButton} onClick={onClose}>{t("intake.cancel")}</Button>
-        <Button className={primaryButton} disabled={!value.trim()}>{t("intake.markDuplicate")}</Button>
+        <Button variant="primary" className={primaryButton} disabled={!value.trim()}>{t("intake.markDuplicate")}</Button>
       </div>
     </form>
   </Modal>;
@@ -400,10 +400,10 @@ function Detail({ action, workspaceId, workspaceSlug, projectKey, projectId, sel
             <SelectContent>{["none", "urgent", "high", "medium", "low"].map((value) => <SelectItem key={value} value={value}><SelectItemText>{t(`workItems.priority.${value}`)}</SelectItemText></SelectItem>)}</SelectContent>
           </Select>
         </label>
-        <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.assignees")}</span><MultiSelect label={t("workItems.assignees")} searchAlways selected={assigneeIds} summary={<span>{assigneeIds.length ? assigneeIds.map((id) => people.find((person) => person.userId === id)?.name ?? id).join(", ") : t("workItems.noAssignee")}</span>} options={people.map((person) => ({ id: person.userId, name: person.name, isAgent: person.isAgent, hasAccess: person.hasAccess }))} onToggle={(id, on) => changeDraft({ assigneeIds: on ? [...assigneeIds, id] : assigneeIds.filter((value) => value !== id) })} /></div>
-        <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.labels")}</span><MultiSelect label={t("workItems.labels")} searchAlways selected={labelIds} summary={<span>{labelIds.length ? labelIds.map((id) => labels.find((label) => label.id === id)?.name).filter(Boolean).join(", ") : t("workItems.noLabels")}</span>} options={labels.map((label) => ({ id: label.id, name: label.name }))} onToggle={(id, on) => changeDraft({ labelIds: on ? [...labelIds, id] : labelIds.filter((value) => value !== id) })} /></div>
+        <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.assignees")}</span><MultiSelect label={t("workItems.assignees")} searchAlways selected={assigneeIds} summary={<span className="min-w-0 max-w-48 thai-room truncate">{assigneeIds.length ? assigneeIds.map((id) => people.find((person) => person.userId === id)?.name ?? id).join(", ") : t("workItems.noAssignee")}</span>} options={people.map((person) => ({ id: person.userId, name: person.name, isAgent: person.isAgent, hasAccess: person.hasAccess }))} onToggle={(id, on) => changeDraft({ assigneeIds: on ? [...assigneeIds, id] : assigneeIds.filter((value) => value !== id) })} /></div>
+        <div className="grid gap-1 text-13 text-muted-foreground"><span>{t("workItems.labels")}</span><MultiSelect label={t("workItems.labels")} searchAlways selected={labelIds} summary={<span className="min-w-0 max-w-48 thai-room truncate">{labelIds.length ? labelIds.map((id) => labels.find((label) => label.id === id)?.name).filter(Boolean).join(", ") : t("workItems.noLabels")}</span>} options={labels.map((label) => ({ id: label.id, name: label.name }))} onToggle={(id, on) => changeDraft({ labelIds: on ? [...labelIds, id] : labelIds.filter((value) => value !== id) })} /></div>
         <label className="grid gap-1 text-13 text-muted-foreground">{t("workItems.dueDate")}<DatePicker label={t("workItems.dueDate")} value={dueDate} field="due" onChange={(value) => changeDraft({ dueDate: value || null })} /></label>
-        <div className="flex gap-2"><Button type="button" className={primaryButton} disabled={saving || retryingImages || !title.trim()} onClick={() => void save()}>{saving ? t("intake.saving") : t("intake.save")}</Button></div>
+        <div className="flex gap-2"><Button variant="primary" type="button" className={primaryButton} disabled={saving || retryingImages || !title.trim()} onClick={() => void save()}>{saving ? t("intake.saving") : t("intake.save")}</Button></div>
       </div> : <><h2 className="m-0 text-24 font-semibold text-foreground">{item.title}</h2>
       {item.descriptionMarkdown ? <DescriptionEditor workspaceId={workspaceId} workItemId={item.workItemId} initial={markdownToDoc(item.descriptionMarkdown)} editable={false} onChange={() => undefined} /> : <p className="m-0 text-14 text-muted-foreground">{t("intake.noDescription")}</p>}</>}
       <dl className="m-0 grid max-w-md grid-cols-[8rem_1fr] items-center gap-x-3 gap-y-3 text-13">
@@ -522,7 +522,7 @@ export function IntakePage({ workspaceId, workspaceSlug, projectKey, projectId, 
     <div className="flex items-center gap-2">
       <Inbox aria-hidden size={18} className="text-muted-foreground" />
       <h2 className="m-0 flex-1 text-16 font-semibold text-foreground">{t("intake.title")}</h2>
-      {!emptyOpen && <Button type="button" className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("intake.add")}</Button>}
+      {!emptyOpen && <Button variant="primary" type="button" className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("intake.add")}</Button>}
     </div>
     <div className="flex min-h-[28rem] min-w-0 flex-col rounded-xl border border-border bg-card xl:h-[calc(100dvh-14rem)] xl:flex-row">
       <div className="flex w-full shrink-0 flex-col border-b border-border p-2 xl:w-[26rem] xl:border-b-0 xl:border-r">
@@ -546,7 +546,7 @@ export function IntakePage({ workspaceId, workspaceSlug, projectKey, projectId, 
         onMove={(delta) => select(items![index + delta]!.id)} onDecided={afterDecision} onChanged={afterChange} onUpdated={() => { const { [current.id]: _removed, ...rest } = draftsRef.current; draftsRef.current = rest; setDrafts(rest); void load(); }} />
         : items?.length === 0
           ? <div className="grid min-w-0 flex-1 place-items-center">{tab === "open"
-            ? <EmptyState title={t("intake.empty")} description={t("intake.emptyHint")} action={<Button type="button" className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("intake.add")}</Button>} />
+            ? <EmptyState title={t("intake.empty")} description={t("intake.emptyHint")} action={<Button variant="primary" type="button" className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("intake.add")}</Button>} />
             : <EmptyState title={t("intake.emptyClosed")} description={t("intake.emptyClosedHint")} />}</div>
           : items && <div className="grid min-w-0 flex-1 place-items-center p-6 text-14 text-muted-foreground">{t("intake.pick")}</div>}
     </div>

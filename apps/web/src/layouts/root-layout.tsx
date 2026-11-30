@@ -60,7 +60,7 @@ export function WorkspaceChooser({ current, languageSwitch, signOut, refresh }: 
         if (!slug || slug === slugify(workspaceName)) setSlug(slugify(value));
       }} /></label>
       <label className="grid gap-1.5 text-13 font-medium text-muted-foreground">{translate("workspace.slug")}<Input className={fieldClass} required pattern="[a-z0-9]+(-[a-z0-9]+)*" value={slug} onChange={(event) => setSlug(event.target.value)} /></label>
-      <Button className={primaryButton}>{translate("workspace.create")}</Button>
+      <Button variant="primary" className={primaryButton}>{translate("workspace.create")}</Button>
     </form>}
     {needsFirstWorkspace && !current.canCreateWorkspace && <p className="text-14 text-muted-foreground">{translate("workspace.noAccess")}</p>}
     {error && <p role="alert" className="text-13 text-destructive">{error}</p>}

@@ -42,7 +42,7 @@ export function ForcedPasswordReset({ notice, languageSwitch, signOut, onDone, m
       <label className="grid gap-1.5 text-sm font-medium text-muted-foreground">{translate("account.newPassword")}<Input className={fieldClass} type="password" autoComplete="new-password" required minLength={minPasswordLength} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label>
       <label className="grid gap-1.5 text-sm font-medium text-muted-foreground">{translate("auth.confirmPassword")}<Input className={fieldClass} type="password" autoComplete="new-password" required minLength={minPasswordLength} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
       <p className="text-sm text-muted-foreground">{translate("account.resetHelp")}</p>
-      <Button className={primaryButton} disabled={busy}>{translate("account.resetSave")}</Button>
+      <Button variant="primary" className={primaryButton} disabled={busy}>{translate("account.resetSave")}</Button>
     </form>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="flex items-center gap-4 pt-2 text-sm text-muted-foreground">{languageSwitch}</div>
@@ -53,7 +53,7 @@ export function ForcedPasswordReset({ notice, languageSwitch, signOut, onDone, m
 export function SecurityNotice({ notice, onSeen }: { notice: string; onSeen: () => Promise<void> }) {
   return <Dialog title={translate("account.noticeTitle")} onClose={() => void onSeen()}>
     <p className="text-sm text-foreground">{securityNoticeText(notice)}</p>
-    <div className="flex justify-end"><Button type="button" className={primaryButton} onClick={() => void onSeen()}>{translate("account.noticeOk")}</Button></div>
+    <div className="flex justify-end"><Button variant="primary" type="button" className={primaryButton} onClick={() => void onSeen()}>{translate("account.noticeOk")}</Button></div>
   </Dialog>;
 }
 

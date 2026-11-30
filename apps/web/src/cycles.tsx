@@ -184,7 +184,7 @@ export function CyclesPage({ workspaceId, workspaceSlug, projectKey, projectId, 
   return <section className="grid grid-cols-[minmax(0,1fr)] gap-4">
     <PageHeader level={2} title={<><CalendarSync aria-hidden size={20} />{t("cycles.title")}</>} actions={<>
       <label className="flex items-center gap-2 text-sm text-muted-foreground pointer-coarse:min-h-11"><Checkbox hitArea="overlay" checked={archived} onChange={(event) => setArchived(event.target.checked)} /> {t("cycles.showArchived")}</label>
-      {canWrite && <Button type="button" className={primaryButton} onClick={() => setEditing("new")}><Plus aria-hidden size={14} />{t("cycles.new")}</Button>}
+      {canWrite && <Button variant="primary" type="button" className={primaryButton} onClick={() => setEditing("new")}><Plus aria-hidden size={14} />{t("cycles.new")}</Button>}
     </>} />
     <Tabs value={tab} onValueChange={(value) => setTab(value as Status)}>
       <TabsList aria-label={t("cycles.title")} className="flex h-auto w-fit max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1">
@@ -193,7 +193,7 @@ export function CyclesPage({ workspaceId, workspaceSlug, projectKey, projectId, 
       <TabsContent value={tab} className="grid gap-4">
     {cycles !== null && cycles.length === 0 && (archived
       ? <EmptyState title={t("archives.emptyCycles")} />
-      : <EmptyState title={t("cycles.empty")} description={t("cycles.emptyHint")} action={canWrite ? <Button type="button" className={primaryButton} onClick={() => setEditing("new")}><Plus aria-hidden size={14} />{t("cycles.createFirst")}</Button> : undefined} />)}
+      : <EmptyState title={t("cycles.empty")} description={t("cycles.emptyHint")} action={canWrite ? <Button variant="primary" type="button" className={primaryButton} onClick={() => setEditing("new")}><Plus aria-hidden size={14} />{t("cycles.createFirst")}</Button> : undefined} />)}
     {cycles !== null && cycles.length > 0 && shown.length === 0 && <p role="status" className="m-0 px-1 py-4 text-sm text-muted-foreground">{t("cycles.emptyTab")}</p>}
     <ul className="m-0 grid list-none gap-1 rounded-xl border border-border bg-card p-1 empty:hidden">
       {shown.map((cycle) => <CycleRow key={cycle.id} cycle={cycle} href={paths.cycle(workspaceSlug, projectKey, cycle.id)}>
@@ -344,7 +344,7 @@ export function CycleDetailPage({ workspaceId, workspaceSlug, projectKey, projec
       <h2 title={cycle.name} className="m-0 min-w-32 flex-1 thai-room truncate text-xl font-semibold max-sm:basis-full max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">{cycle.name}</h2>
       {statusPill(cycle.status)}{cycle.archived && <span role="status" className="text-xs text-muted-foreground">{t("cycles.archived")}</span>}
       <DetailsPanelToggle open={detailsPanel.open} onToggle={detailsPanel.toggle} panelId="cycle-details-panel" />
-      {canWrite && !ended && !cycle.archived && <Button type="button" className={primaryButton} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("cycles.addItems")}</Button>}
+      {canWrite && !ended && !cycle.archived && <Button variant="primary" type="button" className={primaryButton} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("cycles.addItems")}</Button>}
       <CycleMenu cycle={cycle} canWrite={canWrite} canAdmin={canAdmin} onEdit={() => setEditing(true)} onArchive={() => void (cycle.archived ? commands.restore(cycle) : commands.archive(cycle))} onDelete={() => void commands.destroy(cycle).then((gone) => { if (gone) navigate(paths.cycles(workspaceSlug, projectKey)); })} />
     </header>
     {note && <p role="alert" className="m-0 text-destructive">{note}</p>}

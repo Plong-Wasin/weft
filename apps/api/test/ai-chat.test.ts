@@ -711,3 +711,87 @@ test.concurrent("Autopilot applies a safe Write immediately and records the Auto
     expect(model.doStreamCalls.length).toBeGreaterThan(1);
   });
 });
+
+test.concurrent("a finished chat keeps answering after the mode changes in either direction", async () => {
+  await withRollback(db, async (transaction) => {
+    const model = scriptedModel();
+    const app = createApp(undefined, transaction, undefined, model, undefined, undefined, undefined, undefined, undefined, undefined, { ai: true });
+    const call = async (path: string, body: unknown, cookie?: string) => app.handle(new Request(`http://localhost${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
+    }));
+    const cookie = (await call("/api/auth/sign-up/email", { name: "Admin", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" })).headers.get("set-cookie")!.split(";")[0]!;
+    const workspace = await (await call("/actions/create_workspace", { name: "Team", slug: `t-${crypto.randomUUID()}` }, cookie)).json() as { id: string };
+    await call("/actions/set_autopilot_setting", { workspaceId: workspace.id, allowAutopilot: true }, cookie);
+    const chatId = crypto.randomUUID();
+    const send = async (mode: string, text: string) => {
+      const response = await call("/api/ai/chat", { id: chatId, workspaceId: workspace.id, mode, messages: [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }] }, cookie);
+      return { status: response.status, body: await response.text() };
+    };
+    for (const [mode, text] of [["ask", "Find login"], ["autopilot", "Now act on it"], ["ask", "And again"], ["build", "Once more"]] as const) {
+      const result = await send(mode, text);
+      expect({ mode, status: result.status, errored: result.body.includes('"type":"error"') }).toEqual({ mode, status: 200, errored: false });
+    }
+  });
+});
+
+test.concurrent("a model error mid-stream is logged with the chat and mode, and the reader still gets an error part", async () => {
+  await withRollback(db, async (transaction) => {
+    const model = new MockLanguageModelV4({ doStream: async () => { throw new Error("provider rejected the tool schema"); } });
+    const app = createApp(undefined, transaction, undefined, model, undefined, undefined, undefined, undefined, undefined, undefined, { ai: true });
+    const call = async (path: string, body: unknown, cookie?: string) => app.handle(new Request(`http://localhost${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
+    }));
+    const cookie = (await call("/api/auth/sign-up/email", { name: "Admin", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" })).headers.get("set-cookie")!.split(";")[0]!;
+    const workspace = await (await call("/actions/create_workspace", { name: "Team", slug: `t-${crypto.randomUUID()}` }, cookie)).json() as { id: string };
+    const logged: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    try {
+      const response = await call("/api/ai/chat", { id: crypto.randomUUID(), workspaceId: workspace.id, mode: "ask", messages: [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: "Hi" }] }] }, cookie);
+      expect(await response.text()).toContain('"type":"error"');
+    } finally { console.error = original; }
+    const entry = logged.find((args) => args[0] === "AI chat failed");
+    expect(entry?.[1]).toMatchObject({ mode: "ask", continuation: false });
+    expect(String(entry?.[2])).toContain("provider rejected the tool schema");
+  });
+});
+
+test.concurrent("earlier reasoning is not replayed: its signature is bound to the system prompt and tools, which change with the mode", async () => {
+  await withRollback(db, async (transaction) => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => stream([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "Done." },
+        { type: "text-end", id: "t1" },
+        { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+      ]),
+    });
+    const app = createApp(undefined, transaction, undefined, model, undefined, undefined, undefined, undefined, undefined, undefined, { ai: true });
+    const call = async (path: string, body: unknown, cookie?: string) => app.handle(new Request(`http://localhost${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
+    }));
+    const cookie = (await call("/api/auth/sign-up/email", { name: "Admin", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" })).headers.get("set-cookie")!.split(";")[0]!;
+    const workspace = await (await call("/actions/create_workspace", { name: "Team", slug: `t-${crypto.randomUUID()}` }, cookie)).json() as { id: string };
+    const me = await (await app.handle(new Request("http://localhost/api/me", { headers: { cookie } }))).json() as { user: { id: string } };
+    const chats = createChatStore(transaction);
+    const chatId = crypto.randomUUID();
+    await chats.upsertChat({ id: chatId, workspaceId: workspace.id, userId: me.user.id, title: "Earlier", mode: "build" });
+    await chats.saveMessage(chatId, { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: "Plan it" }] } as never);
+    await chats.saveMessage(chatId, { id: crypto.randomUUID(), role: "assistant", parts: [
+      { type: "reasoning", text: "thinking about the plan", providerMetadata: { anthropic: { signature: "bound-to-the-old-system-and-tools" } } },
+      { type: "text", text: "Here is the plan." },
+    ] } as never);
+    await chats.saveMessage(chatId, { id: crypto.randomUUID(), role: "assistant", parts: [{ type: "reasoning", text: "only thoughts", providerMetadata: { anthropic: { signature: "x" } } }] } as never);
+
+    const response = await call("/api/ai/chat", { id: chatId, workspaceId: workspace.id, mode: "ask", messages: [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: "And now?" }] }] }, cookie);
+    expect(response.status).toBe(200);
+    await response.text();
+    const prompt = JSON.stringify(model.doStreamCalls[0]!.prompt);
+    expect(prompt).toContain("Here is the plan.");
+    expect(prompt).not.toContain("reasoning");
+    expect(prompt).not.toContain("bound-to-the-old-system-and-tools");
+    const assistantTurns = (model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown[] }>).filter((message) => message.role === "assistant");
+    expect(assistantTurns.every((message) => message.content.length > 0)).toBe(true);
+  });
+});

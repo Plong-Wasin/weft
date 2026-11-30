@@ -105,7 +105,26 @@ try {
   check(normalEnter.submitted, "normal Enter did not submit the composer form");
   check(normalEnter.defaultPrevented, "normal submit Enter was not prevented");
   check(await composer.inputValue() === "submit with Enter", "normal Enter changed the draft before submission");
+  // The page fits the screen: only the chat scrolls, the composer rests at the bottom and grows with a long paste.
+  const fit = await page.evaluate(() => {
+    const main = document.querySelector("#main-content")!;
+    const disclaimer = [...document.querySelectorAll("p")].find((node) => node.textContent?.includes("double-check"))!.getBoundingClientRect();
+    return { mainOverflow: main.scrollHeight - main.clientHeight, disclaimerGap: innerHeight - disclaimer.bottom };
+  });
+  check(fit.mainOverflow <= 1, `main scrolls on its own beside the chat (${fit.mainOverflow}px)`);
+  check(fit.disclaimerGap < 48, `the composer floats above the bottom of the screen (${fit.disclaimerGap}px gap)`);
+  const emptyHeight = (await composer.boundingBox())!.height;
+  await composer.fill(Array.from({ length: 30 }, (_, line) => `line ${line + 1} of a long pasted transcript`).join("\n"));
+  const grown = (await composer.boundingBox())!.height;
+  check(grown > emptyHeight + 80, `the composer did not grow with a long paste (${emptyHeight}px to ${grown}px)`);
+  check(grown <= 900 * 0.4 + 1, `the composer outgrew 40% of the screen (${grown}px)`);
+  check(await composer.evaluate((element) => element.scrollHeight > element.clientHeight), "a long paste did not scroll inside the composer");
+  await page.setViewportSize({ width: 700, height: 900 });
+  const narrow = (await composer.boundingBox())!.height;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  check(narrow <= 900 * 0.4 + 1 && (await composer.boundingBox())!.height <= 900 * 0.4 + 1, "the composer outgrew 40% of the screen after a width change");
   await composer.fill("");
+  check((await composer.boundingBox())!.height <= emptyHeight + 1, "the composer did not shrink back after clearing");
   await saveShot(page, { path: `${shots}/ai-new-1440.png` });
   await sidebar.getByRole("button", { name: translate("ai.search") }).click();
   await sidebar.getByRole("searchbox", { name: translate("ai.search") }).fill("release");
@@ -114,6 +133,54 @@ try {
   await recents.getByText(translate("ai.noMatches")).waitFor();
   await sidebar.getByRole("searchbox", { name: translate("ai.search") }).fill("");
   console.log("ai ok: sidebar list and search");
+
+  // A long answer scrolls in one place: the chat list, which starts at its end. Main and the page stay still.
+  const long = await seed("Long answer", "Write a lot", Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a long answer that fills the chat well beyond one screen.`).join("\n\n"), []);
+  await page.goto(`${web}/${slug}/ai/${long.chat.id}`);
+  await page.getByText("Paragraph 60 of a long answer").waitFor();
+  const scrolling = await page.evaluate(() => {
+    const main = document.querySelector("#main-content")!;
+    const list = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!;
+    return { mainOverflow: main.scrollHeight - main.clientHeight, pageOverflow: document.documentElement.scrollHeight - innerHeight, listOverflow: list.scrollHeight - list.clientHeight, listFromEnd: list.scrollHeight - list.scrollTop - list.clientHeight };
+  });
+  check(scrolling.mainOverflow <= 1 && scrolling.pageOverflow <= 1, `a second scroll bar beside the chat list (main ${scrolling.mainOverflow}px, page ${scrolling.pageOverflow}px)`);
+  check(scrolling.listOverflow > 200, "the long answer does not scroll in the chat list");
+  check(scrolling.listFromEnd <= 2, `the chat did not open at its newest message (${scrolling.listFromEnd}px from the end)`);
+  // Content that arrives while the reader sits at the end is followed; content that arrives after they scrolled up is not.
+  const grow = () => page.evaluate(() => { const list = document.querySelector('[data-role="assistant"]')!.parentElement!; const block = document.createElement("li"); block.style.height = "400px"; list.append(block); const box = list.parentElement!; return new Promise<{ top: number; fromEnd: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ top: box.scrollTop, fromEnd: box.scrollHeight - box.scrollTop - box.clientHeight })))); });
+  check((await grow()).fromEnd <= 2, "new content did not keep a reader at the end pinned there");
+  await page.locator('[data-role="assistant"]').first().evaluate((node) => { node.closest("div.overflow-y-auto")!.scrollTop = 0; });
+  const held = await grow();
+  check(held.top <= 2, `new content pulled a reader who scrolled up back down (scrollTop ${held.top})`);
+  // A taller composer takes room from the list: a reader at the end still sees the newest line.
+  await page.locator('[data-role="assistant"]').first().evaluate(async (node) => { const box = node.closest("div.overflow-y-auto")!; box.scrollTop = box.scrollHeight; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  await composer.fill(Array.from({ length: 12 }, (_, line) => `draft ${line}`).join("\n"));
+  const afterGrow = await page.evaluate(() => new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { const box = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!; resolve(box.scrollHeight - box.scrollTop - box.clientHeight); }))));
+  check(afterGrow <= 2, `a taller composer hid the newest message (${afterGrow}px from the end)`);
+  // Review shots: long answer with a long draft, Thai text, phone width and dark theme.
+  const longShots = reviewShots("19-ai-scroll-composer");
+  await page.evaluate(() => { const box = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!; box.querySelectorAll("ol > li:not([data-role])").forEach((node) => node.remove()); box.scrollTop = box.scrollHeight; });
+  const settleTheme = () => page.evaluate(async () => { await Promise.allSettled(document.getAnimations().map((animation) => animation.finished)); await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  await saveShot(page, { path: `${longShots}/long-draft-1440-light.png` });
+  const theme = await page.locator("html").getAttribute("data-theme");
+  await page.locator("html").evaluate((root) => root.setAttribute("data-theme", "dark"));
+  await settleTheme();
+  await saveShot(page, { path: `${longShots}/long-draft-1440-dark.png` });
+  await page.locator("html").evaluate((root, value) => value ? root.setAttribute("data-theme", value) : root.removeAttribute("data-theme"), theme);
+  await composer.fill("[00:00:00] **Speaker 1**: เออตัวที่สองคือตัวนั้นพี่ดีใจมากนะตอนที่นั่งเป็นกรรมการของไอตัวตัวอันเนี้ยครับ AI Short Case อ่ะ มันมียี่สิบกว่ายี่สิบยี่สิบสามกลุ่ม แต่ของฝั่งชุดแรกเลยของฝั่ง IT พี่ปรึกษาว่าเราที่เราเสนอมาเจ๋งอยู่แล้วนะ เนี่ยครับ\n\n[00:00:27] **Speaker 1**: ที่น้องๆทำกันมาเนี่ยตั้งแต่จ๊อบเนี่ยจริงๆมันสามอันมาปลั๊กกัน\n\n[00:00:42] **Speaker 2**: จ๊อบลาออกไปแล้ว");
+  await saveShot(page, { path: `${longShots}/thai-draft-1440.png` });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await saveShot(page, { path: `${longShots}/thai-draft-390.png` });
+  await composer.fill(Array.from({ length: 30 }, (_, line) => `line ${line + 1} of a long pasted transcript`).join("\n"));
+  await saveShot(page, { path: `${longShots}/long-draft-390.png` });
+  await composer.fill("");
+  await page.goto(`${web}/${slug}/ai`);
+  await composer.waitFor();
+  await page.getByRole("button", { name: translate("ai.webSearch") }).waitFor();
+  await saveShot(page, { path: `${longShots}/empty-390.png` });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await saveShot(page, { path: `${longShots}/empty-1440.png` });
+  console.log("ai ok: one scroll area, composer at the bottom and growing");
 
   // Rename and delete work against stored chats (and survive a reload).
   await recents.getByRole("button", { name: `${translate("ai.rename")}: Release notes` }).click();

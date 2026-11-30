@@ -362,14 +362,16 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [slash !== null, input]);
   function pickSkill(skill: SkillSummary) { setSelectedSkill(skill); setInput((value) => value.replace(/(?:^|\s)\/[^\s/]*$/, " ").trimStart()); }
-  function send(text: string) { if (!text.trim() || busy) return; pinnedRef.current = true; void sendMessage({ text }); }
+  // The server continues a chat in the mode stored with its last message, not the dropdown's: the gate below must read the same one, or a switch made after sending either stalls the chat or earns a 409.
+  const sentModeRef = React.useRef<ChatMode>(initialMode);
+  function send(text: string) { if (!text.trim() || busy) return; pinnedRef.current = true; sentModeRef.current = mode; void sendMessage({ text }); }
   // sendMessage() with no argument sends no new message: the SDK appends the continuation to the last assistant message, as the server does.
   const live = React.useRef({ mode, busy, sendMessage, ids: [] as string[], lastRole: undefined as string | undefined });
   const lastMessage = messages.at(-1);
   live.current = { mode, busy, sendMessage, lastRole: lastMessage?.role, ids: lastMessage?.role === "assistant" ? lastMessage.parts.flatMap((part) => { const id = part.type.startsWith("tool-") ? proposalId(part as { output?: unknown }) : null; return id ? [id] : []; }) : [] };
   const continuationRef = React.useRef<ReturnType<typeof createConfirmationContinuation> | null>(null);
   continuationRef.current ??= createConfirmationContinuation({
-    getMode: () => live.current.mode,
+    getMode: () => sentModeRef.current,
     getIds: () => live.current.ids,
     fetchCard: (id) => post<Card>("/api/ai/confirmations/get", { id }),
     send: () => { void live.current.sendMessage(); },
@@ -409,8 +411,8 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
         })}
       </ol>
     </div>
-    {error && <p role="alert" className="px-4 text-14 text-destructive">{translate(error.message.includes("rate_limited") ? "ai.rateLimited" : "ai.failed")}</p>}
     <div className="w-full px-4 pb-2"><div className="mx-auto w-full max-w-3xl">
+      {error && <p role="alert" className="mb-2 mt-0 text-14 text-destructive">{translate(error.message.includes("rate_limited") ? "ai.rateLimited" : "ai.failed")}</p>}
       <Card as="form" ref={composerForm} onSubmit={(event) => { event.preventDefault(); const text = input.trim(); if (!text || busy) return; setInput(""); send(text); }} className="rounded-2xl p-3 shadow-sm sm:p-4">
         <span title={translate("ai.contextHint")} className="mb-2 flex w-fit max-w-full items-center gap-1.5 thai-room truncate rounded-md border border-border px-2 py-1 text-14 text-foreground"><span className="sr-only">{translate("ai.contextPill")}: </span>{pill}</span>
         <label className="sr-only" htmlFor={`composer-${chatId}`}>{translate("ai.message")}</label>

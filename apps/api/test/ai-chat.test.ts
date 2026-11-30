@@ -5,7 +5,7 @@ import { createChatStore } from "@weft/actions";
 import { createDatabase } from "@weft/db";
 import { withRollback } from "../../../packages/db/src/test-helpers";
 import { createApp } from "../src/app";
-import { resolveModel, systemPromptForMode } from "../src/ai";
+import { resolveModel, settledParts, systemPromptForMode } from "../src/ai";
 
 const { client, db } = createDatabase();
 afterAll(async () => client.end());
@@ -794,4 +794,58 @@ test.concurrent("earlier reasoning is not replayed: its signature is bound to th
     const assistantTurns = (model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown[] }>).filter((message) => message.role === "assistant");
     expect(assistantTurns.every((message) => message.content.length > 0)).toBe(true);
   });
+});
+
+test.concurrent("a stopped answer keeps the tool call it already made", async () => {
+  await withRollback(db, async (transaction) => {
+    let step = 0;
+    // Step 1 calls a read tool; step 2 then stalls, so the client leaves mid-answer.
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        step += 1;
+        if (step === 1) return stream([
+          { type: "stream-start", warnings: [] },
+          { type: "tool-call", toolCallId: "call-1", toolName: "search_work_items", input: JSON.stringify({ query: "login" }) },
+          { type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage },
+        ]);
+        return { stream: simulateReadableStream({ chunks: [{ type: "stream-start", warnings: [] }, { type: "text-start", id: "t1" }, { type: "text-delta", id: "t1", delta: "never arrives" }] as never[], initialDelayInMs: 30_000 }) };
+      },
+    });
+    const app = createApp(undefined, transaction, undefined, model, undefined, undefined, undefined, undefined, undefined, undefined, { ai: true });
+    const call = async (path: string, body: unknown, cookie?: string, signal?: AbortSignal) => app.handle(new Request(`http://localhost${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body), signal,
+    }));
+    const signUp = await call("/api/auth/sign-up/email", { name: "Alice", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" });
+    const cookie = signUp.headers.get("set-cookie")!.split(";")[0]!;
+    const userId = (await signUp.json() as { user: { id: string } }).user.id;
+    const workspace = await (await call("/actions/create_workspace", { name: "Team", slug: `t-${crypto.randomUUID()}` }, cookie)).json() as { id: string };
+    const chatId = crypto.randomUUID();
+    const controller = new AbortController();
+    const response = await call("/api/ai/chat", { id: chatId, workspaceId: workspace.id, messages: [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: "Find login" }] }] }, cookie, controller.signal);
+    const reader = response.body!.getReader();
+    let seen = "";
+    while (!seen.includes("tool-output-available")) { const { value, done } = await reader.read(); if (done) break; seen += new TextDecoder().decode(value); }
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+    const store = createChatStore(transaction);
+    const deadline = Date.now() + 5000;
+    let saved: Array<{ role: string; parts: Array<{ type: string }> }> = [];
+    while (Date.now() < deadline) {
+      saved = (await store.getChat(userId, chatId))!.messages as never;
+      if (saved.at(-1)?.role === "assistant") break;
+      await Bun.sleep(50);
+    }
+    expect(saved.at(-1)?.role).toBe("assistant");
+    expect(saved.at(-1)!.parts.some((part) => part.type.startsWith("tool-"))).toBe(true);
+  });
+});
+
+test("a stopped answer drops a tool call that has no result yet", () => {
+  const parts = [
+    { type: "tool-search_work_items", state: "output-available" },
+    { type: "tool-update_work_item", state: "input-available" },
+    { type: "tool-search_work_items", state: "input-streaming" },
+    { type: "text" },
+  ];
+  expect(settledParts(parts)).toEqual([parts[0]!, parts[3]!]);
 });

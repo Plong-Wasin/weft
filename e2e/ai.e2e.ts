@@ -105,7 +105,22 @@ try {
   check(normalEnter.submitted, "normal Enter did not submit the composer form");
   check(normalEnter.defaultPrevented, "normal submit Enter was not prevented");
   check(await composer.inputValue() === "submit with Enter", "normal Enter changed the draft before submission");
+  // The page fits the screen: only the chat scrolls, the composer rests at the bottom and grows with a long paste.
+  const fit = await page.evaluate(() => {
+    const main = document.querySelector("#main-content")!;
+    const disclaimer = [...document.querySelectorAll("p")].find((node) => node.textContent?.includes("double-check"))!.getBoundingClientRect();
+    return { mainOverflow: main.scrollHeight - main.clientHeight, disclaimerGap: innerHeight - disclaimer.bottom };
+  });
+  check(fit.mainOverflow <= 1, `main scrolls on its own beside the chat (${fit.mainOverflow}px)`);
+  check(fit.disclaimerGap < 48, `the composer floats above the bottom of the screen (${fit.disclaimerGap}px gap)`);
+  const emptyHeight = (await composer.boundingBox())!.height;
+  await composer.fill(Array.from({ length: 30 }, (_, line) => `line ${line + 1} of a long pasted transcript`).join("\n"));
+  const grown = (await composer.boundingBox())!.height;
+  check(grown > emptyHeight + 80, `the composer did not grow with a long paste (${emptyHeight}px to ${grown}px)`);
+  check(grown <= 900 * 0.4 + 1, `the composer outgrew 40% of the screen (${grown}px)`);
+  check(await composer.evaluate((element) => element.scrollHeight > element.clientHeight), "a long paste did not scroll inside the composer");
   await composer.fill("");
+  check((await composer.boundingBox())!.height <= emptyHeight + 1, "the composer did not shrink back after clearing");
   await saveShot(page, { path: `${shots}/ai-new-1440.png` });
   await sidebar.getByRole("button", { name: translate("ai.search") }).click();
   await sidebar.getByRole("searchbox", { name: translate("ai.search") }).fill("release");
@@ -114,6 +129,20 @@ try {
   await recents.getByText(translate("ai.noMatches")).waitFor();
   await sidebar.getByRole("searchbox", { name: translate("ai.search") }).fill("");
   console.log("ai ok: sidebar list and search");
+
+  // A long answer scrolls in one place: the chat list, which starts at its end. Main and the page stay still.
+  const long = await seed("Long answer", "Write a lot", Array.from({ length: 60 }, (_, n) => `Paragraph ${n + 1} of a long answer that fills the chat well beyond one screen.`).join("\n\n"), []);
+  await page.goto(`${web}/${slug}/ai/${long.chat.id}`);
+  await page.getByText("Paragraph 60 of a long answer").waitFor();
+  const scrolling = await page.evaluate(() => {
+    const main = document.querySelector("#main-content")!;
+    const list = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!;
+    return { mainOverflow: main.scrollHeight - main.clientHeight, pageOverflow: document.documentElement.scrollHeight - innerHeight, listOverflow: list.scrollHeight - list.clientHeight, listFromEnd: list.scrollHeight - list.scrollTop - list.clientHeight };
+  });
+  check(scrolling.mainOverflow <= 1 && scrolling.pageOverflow <= 1, `a second scroll bar beside the chat list (main ${scrolling.mainOverflow}px, page ${scrolling.pageOverflow}px)`);
+  check(scrolling.listOverflow > 200, "the long answer does not scroll in the chat list");
+  check(scrolling.listFromEnd <= 2, `the chat did not open at its newest message (${scrolling.listFromEnd}px from the end)`);
+  console.log("ai ok: one scroll area, composer at the bottom and growing");
 
   // Rename and delete work against stored chats (and survive a reload).
   await recents.getByRole("button", { name: `${translate("ai.rename")}: Release notes` }).click();

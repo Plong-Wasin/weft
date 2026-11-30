@@ -14,6 +14,7 @@ import { DocPreview } from "./doc-preview";
 import { chosenCards } from "./proposal-selection";
 import { appliedResult, autopilotResults, displayIdsIn, isApplied, targetPath, type AppliedResult } from "./ai-results";
 import { ResultList } from "./ai-result-rows";
+import { isNearBottom } from "./chat-scroll";
 import { useTargets } from "./ai-targets";
 import { humanize, summarizeProposal } from "./ai-proposal-summary";
 import type { Project } from "./types";
@@ -312,9 +313,27 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   const { messages, sendMessage, status, error } = useChat({ id: chatId, messages: initial, transport, onFinish: () => { setSelectedSkill(null); void queryClient.invalidateQueries({ queryKey: chatsKey(workspace.id) }); onSent(); } });
   const busy = status === "submitted" || status === "streaming";
   React.useEffect(() => { let active = true; void post<SkillSummary[]>("/actions/list_skills", { workspaceId: workspace.id }).then((items) => { if (active) setSkills(items ?? []); }); return () => { active = false; }; }, [workspace.id]);
-  const endRef = React.useRef<HTMLDivElement>(null);
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
-  React.useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [messages]);
+  // The list follows a streaming answer only while the reader is at its end: scrolling up must hold, even mid-answer. Sending always jumps back to the end.
+  const scrollerRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLOListElement>(null);
+  const pinnedRef = React.useRef(true);
+  const followEnd = React.useCallback(() => { const box = scrollerRef.current; if (box && pinnedRef.current) box.scrollTop = box.scrollHeight; }, []);
+  React.useEffect(followEnd, [messages, followEnd]);
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(followEnd);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [followEnd]);
+  // The composer grows with its text up to 40% of the screen, then scrolls inside itself.
+  React.useLayoutEffect(() => {
+    const field = composerRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  }, [input]);
   const textOf = (message: UIMessage) => message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");
   const lastUser = [...messages].reverse().find((message) => message.role === "user");
   const slash = input.match(/(?:^|\s)\/([^\s/]*)$/);
@@ -330,7 +349,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [slash !== null, input]);
   function pickSkill(skill: SkillSummary) { setSelectedSkill(skill); setInput((value) => value.replace(/(?:^|\s)\/[^\s/]*$/, " ").trimStart()); }
-  function send(text: string) { if (!text.trim() || busy) return; void sendMessage({ text }); }
+  function send(text: string) { if (!text.trim() || busy) return; pinnedRef.current = true; void sendMessage({ text }); }
   // sendMessage() with no argument sends no new message: the SDK appends the continuation to the last assistant message, as the server does.
   const live = React.useRef({ mode, busy, sendMessage, ids: [] as string[], lastRole: undefined as string | undefined });
   const lastMessage = messages.at(-1);
@@ -348,8 +367,8 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   const continueAfterConfirmations = (cards: Card[]) => continuationRef.current!.onResolved(cards);
   const pill = context ? context.title : workspace.name ?? workspace.slug;
   return <section aria-label={translate("ai.chat")} className="flex min-h-0 flex-1 flex-col">
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-      <ol aria-live="polite" className="mx-auto flex max-w-3xl list-none flex-col gap-6 p-0">
+    <div ref={scrollerRef} onScroll={(event) => { pinnedRef.current = isNearBottom(event.currentTarget); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+      <ol ref={listRef} aria-live="polite" className="mx-auto flex max-w-3xl list-none flex-col gap-6 p-0">
         {messages.length === 0 && <li className="grid gap-2 py-6">
           <p className="m-0 text-14 font-medium text-muted-foreground">{translate("ai.suggest.heading")}</p>
           <ul className="m-0 grid list-none grid-cols-[minmax(0,1fr)] gap-2 p-0 sm:grid-cols-2">
@@ -375,7 +394,6 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
             {text && !(last && busy) && <AnswerActions text={text} workspace={workspace} onRegenerate={last && lastUser ? () => send(textOf(lastUser)) : undefined} />}
           </li>;
         })}
-        <div ref={endRef} />
       </ol>
     </div>
     {error && <p role="alert" className="px-4 text-14 text-destructive">{translate(error.message.includes("rate_limited") ? "ai.rateLimited" : "ai.failed")}</p>}
@@ -385,7 +403,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
         <label className="sr-only" htmlFor={`composer-${chatId}`}>{translate("ai.message")}</label>
         {selectedSkill && <Button type="button" onClick={() => setSelectedSkill(null)} className="mb-2 inline-flex rounded-md border border-border px-2 text-foreground">/{selectedSkill.name} · {translate(selectedSkill.scope === "personal" ? "skills.personal" : "skills.workspace")} ×</Button>}
         {skillPickerOpen && <div role="listbox" aria-label={translate("skills.picker")} className="mb-2 max-h-44 overflow-auto rounded-md border border-border bg-card">{matchingSkills.map((skill) => <Button key={skill.id} type="button" role="option" onClick={() => pickSkill(skill)} className="flex w-full items-center justify-between py-2 text-left hover:bg-muted"><span>/{skill.name}</span><span className="text-12 text-muted-foreground">{translate(skill.scope === "personal" ? "skills.personal" : "skills.workspace")}</span></Button>)}{matchingSkills.length === 0 && <p className="px-3 py-2 text-13 text-muted-foreground">{translate("skills.empty")}</p>}</div>}
-        <Textarea ref={composerRef} id={`composer-${chatId}`} value={input} placeholder={translate("ai.placeholder")} rows={2} onChange={(event) => setInput(event.target.value)}
+        <Textarea ref={composerRef} id={`composer-${chatId}`} value={input} placeholder={translate("ai.placeholder")} rows={3} onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape" && skillPickerOpen) { event.preventDefault(); setDismissedSkillInput(input); return; }
             if (event.key === "Enter" && !event.shiftKey) {
@@ -395,7 +413,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
               event.currentTarget.form?.requestSubmit();
             }
           }}
-          className="block w-full resize-none border-0 bg-transparent p-0 text-16 text-foreground outline-none placeholder:text-muted-foreground" />
+          className="block max-h-[40dvh] min-h-[4.5rem] w-full resize-none overflow-y-auto border-0 bg-transparent p-0 text-16 text-foreground outline-none placeholder:text-muted-foreground" />
         <div className="mt-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <select value={mode} onChange={(event) => setMode(event.target.value as ChatMode)} aria-label={translate("ai.mode")} title={translate("ai.mode.hint")} className="pl-2 pr-7 py-1 text-14 text-foreground">
@@ -485,7 +503,7 @@ export function AiChatPage({ workspace, chatId }: { workspace: Workspace; chatId
     void post<{ messages: UIMessage[]; mode?: ChatMode }>("/api/ai/chats/get", { chatId }).then((chat) => { setFound(chat !== null); setInitialMode(chat?.mode ?? "build"); setInitial(chat?.messages ?? []); });
   }, [chatId]);
   const activeId = chatId || draftId;
-  return <section className="-m-[var(--padding-page-x)] flex h-[calc(100%+2*var(--padding-page-x))] flex-col">
+  return <section data-fill-page className="-m-[var(--padding-page-x)] flex h-[calc(100%+2*var(--padding-page-x))] flex-col">
     <header className="border-b border-border px-4 py-3"><h1 className="m-0 text-16 font-medium text-foreground">{translate("ai.heading")}</h1></header>
     {initial === null ? <p role="status" className="p-4 text-muted-foreground">{translate("ai.loading")}</p>
       : !found ? <p role="alert" className="p-4 text-muted-foreground">{translate("ai.noMatches")}</p>

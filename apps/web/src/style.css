@@ -463,7 +463,3 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
     }
   }
 }
-
-/* A page that fills the main area (the AI chat) scrolls inside itself, so main must not scroll as well. */
-#main-content:has([data-fill-page]) { overflow: hidden; }
-#main-content:has([data-fill-page]) > div { height: 100%; }

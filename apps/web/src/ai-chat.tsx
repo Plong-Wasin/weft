@@ -503,7 +503,7 @@ export function AiChatPage({ workspace, chatId }: { workspace: Workspace; chatId
     void post<{ messages: UIMessage[]; mode?: ChatMode }>("/api/ai/chats/get", { chatId }).then((chat) => { setFound(chat !== null); setInitialMode(chat?.mode ?? "build"); setInitial(chat?.messages ?? []); });
   }, [chatId]);
   const activeId = chatId || draftId;
-  return <section data-fill-page className="-m-[var(--padding-page-x)] flex h-[calc(100%+2*var(--padding-page-x))] flex-col">
+  return <section className="-m-[var(--padding-page-x)] flex h-[calc(100%+2*var(--padding-page-x))] flex-col">
     <header className="border-b border-border px-4 py-3"><h1 className="m-0 text-16 font-medium text-foreground">{translate("ai.heading")}</h1></header>
     {initial === null ? <p role="status" className="p-4 text-muted-foreground">{translate("ai.loading")}</p>
       : !found ? <p role="alert" className="p-4 text-muted-foreground">{translate("ai.noMatches")}</p>

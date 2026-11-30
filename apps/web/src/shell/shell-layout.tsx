@@ -4,7 +4,7 @@ import { Outlet, useLocation } from "react-router";
 import { Command } from "lucide-react";
 import { translate } from "@weft/shared";
 import type { Current, Workspace } from "../types";
-import { AppRail } from "./app-rail";
+import { AppRail, sectionOf } from "./app-rail";
 import { Sidebar } from "./sidebar";
 import { TopBar } from "./top-bar";
 import { SidecarDock, SidecarProvider } from "../sidecar";
@@ -25,6 +25,8 @@ export function Shell({ current, workspace, signOut, refresh }: { current: Curre
   });
   const [sidebarPeek, setSidebarPeek] = React.useState(false);
   const { pathname } = useLocation();
+  // The AI chat scrolls inside itself, so main must not scroll around it.
+  const fillsMain = sectionOf(pathname, workspace.slug) === "ai";
   React.useEffect(() => setDrawer(false), [pathname]);
   React.useEffect(() => {
     const compact = window.matchMedia(compactQuery);
@@ -69,7 +71,7 @@ export function Shell({ current, workspace, signOut, refresh }: { current: Curre
           <Sidebar workspace={workspace} />
         </SheetContent>
       </Sheet>
-      <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none overflow-y-auto p-[var(--padding-page-x)]"><div className="mx-auto w-full min-w-0 max-w-[1440px]"><Outlet /></div></main>
+      <main id="main-content" tabIndex={-1} className={`min-w-0 flex-1 focus:outline-none p-[var(--padding-page-x)] ${fillsMain ? "overflow-hidden" : "overflow-y-auto"}`}><div className={`mx-auto w-full min-w-0 max-w-[1440px] ${fillsMain ? "h-full" : ""}`}><Outlet /></div></main>
       <SidecarDock />
     </div>
   </div></SidecarProvider>;

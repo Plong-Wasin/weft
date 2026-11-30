@@ -48,6 +48,7 @@ const configs: Config[] = full
 const only = Bun.env.FINAL_REVIEW_ONLY?.split(",");
 const failures: string[] = [];
 let accountEmail = "";
+let reviewed = 0;
 const { client: sql, db } = createDatabase();
 
 async function seed(client: WeftClient, slug: string) {
@@ -130,16 +131,20 @@ async function seed(client: WeftClient, slug: string) {
 
 /** The primary button's label stays readable (contrast 4.5:1) while the pointer is over it. */
 async function primaryHoverDefects(page: Page, label: string): Promise<string[]> {
-  const button = page.locator("form button:not([disabled])").last();
+  const button = page.locator("form button[type=submit]:not([disabled]), form button:not([type]):not([disabled])").last();
   if (!(await button.isVisible().catch(() => false))) return [`${label} primary-hover: no submit button on the auth screen`];
+  // A touch configuration has no hover (Tailwind wraps hover: in @media (hover: hover)); the desktop configurations measure it.
+  if (!(await page.evaluate(() => matchMedia("(hover: hover)").matches))) return [];
   await button.hover();
-  const ratio = await button.evaluate((el) => {
+  const ratio = await button.evaluate(async (el) => {
+    // transition-colors runs 150ms: read the colours once the hover state has settled.
+    await Promise.all(el.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
     // A 1x1 canvas turns any CSS colour (oklch, color-mix, alpha) into sRGB; the button's background is laid over the page's.
     const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     const paint = (layers: string[]) => { context.clearRect(0, 0, 1, 1); for (const layer of layers) { context.fillStyle = layer; context.fillRect(0, 0, 1, 1); } return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3); };
     const style = getComputedStyle(el);
-    const page = getComputedStyle(document.body).backgroundColor;
-    const background = paint([page, style.backgroundColor]);
+    const behind = getComputedStyle(document.body).backgroundColor;
+    const background = paint([behind, style.backgroundColor]);
     const text = paint([`rgb(${background.join(",")})`, style.color]);
     const luminance = ([r, g, b]: number[]) => [r, g, b].map((v) => { const c = v! / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
     const [light, dark] = [luminance(background), luminance(text)].sort((a, b) => b - a);
@@ -254,6 +259,7 @@ try {
       const page = await context.newPage();
       for (const screen of screens) {
         if (only && !only.includes(screen.name)) continue;
+        reviewed += 1;
         const label = `${screen.name}-${width}x${height}-${theme}-${locale}`;
         await context.clearCookies();
         if (!screen.guest) await context.addCookies(client.cookies().map((cookie) => ({ ...cookie, domain: "localhost", path: "/" })));
@@ -294,6 +300,7 @@ try {
   } finally {
     await browser.close();
   }
+  if (reviewed === 0) throw new Error(`no screen was reviewed: FINAL_REVIEW_ONLY=${Bun.env.FINAL_REVIEW_ONLY ?? ""} matches none of ${screens.map(({ name }) => name).join(", ")}`);
   if (failures.length) throw new Error(`${failures.length} defects:\n${failures.slice(0, 80).join("\n")}`);
   console.log(`final ui review passed: ${configs.length} configurations, ${screens.length} screens`);
 } finally {

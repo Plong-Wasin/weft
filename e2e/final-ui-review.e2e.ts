@@ -300,6 +300,8 @@ try {
   } finally {
     await browser.close();
   }
+  const unknown = (only ?? []).filter((name) => !screens.some((screen) => screen.name === name));
+  if (unknown.length) throw new Error(`FINAL_REVIEW_ONLY names no screen: ${unknown.join(", ")}`);
   if (reviewed === 0) throw new Error(`no screen was reviewed: FINAL_REVIEW_ONLY=${Bun.env.FINAL_REVIEW_ONLY ?? ""} matches none of ${screens.map(({ name }) => name).join(", ")}`);
   if (failures.length) throw new Error(`${failures.length} defects:\n${failures.slice(0, 80).join("\n")}`);
   console.log(`final ui review passed: ${configs.length} configurations, ${screens.length} screens`);

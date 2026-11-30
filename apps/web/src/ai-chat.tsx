@@ -319,7 +319,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   const listRef = React.useRef<HTMLOListElement>(null);
   const pinnedRef = React.useRef(true);
   const followEnd = React.useCallback(() => { const box = scrollerRef.current; if (box && pinnedRef.current) box.scrollTop = box.scrollHeight; }, []);
-  React.useEffect(followEnd, [messages, followEnd]);
+  React.useLayoutEffect(followEnd, [messages, followEnd]);
   React.useEffect(() => {
     const list = listRef.current;
     const box = scrollerRef.current;
@@ -331,12 +331,22 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
     return () => observer.disconnect();
   }, [followEnd]);
   // The composer grows with its text up to 40% of the screen, then scrolls inside itself.
-  React.useLayoutEffect(() => {
+  const fitComposer = React.useCallback(() => {
     const field = composerRef.current;
     if (!field) return;
     field.style.height = "auto";
     field.style.height = `${field.scrollHeight}px`;
-  }, [input]);
+  }, []);
+  React.useLayoutEffect(fitComposer, [input, fitComposer]);
+  // A narrower or wider composer (the Sidecar drag, a rotated phone) re-wraps the text without changing it.
+  React.useEffect(() => {
+    const field = composerRef.current;
+    if (!field || typeof ResizeObserver === "undefined") return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => { if (field.clientWidth !== width) { width = field.clientWidth; fitComposer(); } });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [fitComposer]);
   const textOf = (message: UIMessage) => message.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n\n");
   const lastUser = [...messages].reverse().find((message) => message.role === "user");
   const slash = input.match(/(?:^|\s)\/([^\s/]*)$/);

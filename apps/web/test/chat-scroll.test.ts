@@ -18,3 +18,8 @@ test("a reader who scrolled up is left alone", () => {
 test("a list that fits its box is at the bottom", () => {
   expect(isNearBottom(box(300, 0, 400))).toBe(true);
 });
+
+test("the follow distance is 64 pixels, inclusive", () => {
+  expect(isNearBottom(box(1000, 536, 400))).toBe(true);
+  expect(isNearBottom(box(1000, 535, 400))).toBe(false);
+});

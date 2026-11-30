@@ -493,13 +493,17 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
         });
         return result.toUIMessageStreamResponse({
           sendSources: true,
+          // Without this the provider's error is swallowed: the reader sees "could not answer" and the operator has nothing to read.
+          onError: (error) => { console.error("AI chat failed", { chatId: chat.id, mode, continuation }, error); return "An error occurred."; },
           // The stored message, not the model-facing history: the saved answer keeps each proposal card exactly as it was first returned.
           originalMessages: stored,
           // Without this the stream leaves the assistant message id empty ("") when the history ends on a user turn, so every reply collides on the same primary key and overwrites the first one.
           generateMessageId: () => crypto.randomUUID(),
           onFinish: async ({ responseMessage }) => {
             try {
-              const usage = await result.totalUsage;
+              // A stream that failed before any output rejects here: onError above has logged it, and there is nothing to save.
+              const usage = await Promise.resolve(result.totalUsage).catch(() => null);
+              if (!usage) return;
               // The provider's search results can be large (Anthropic adds encrypted content); the answer keeps only its source links.
               const searched = responseMessage.parts.some((part) => part.type.startsWith("tool-web_search")) ? { ...responseMessage, parts: withoutSearchItems(responseMessage.parts) } : responseMessage;
               await store.saveMessage(chat.id, searched as unknown as ChatMessage, {

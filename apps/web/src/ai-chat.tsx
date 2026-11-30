@@ -322,9 +322,12 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   React.useEffect(followEnd, [messages, followEnd]);
   React.useEffect(() => {
     const list = listRef.current;
-    if (!list || typeof ResizeObserver === "undefined") return;
+    const box = scrollerRef.current;
+    if (!list || !box || typeof ResizeObserver === "undefined") return;
+    // Content growing and the box shrinking (a taller composer) both move the end out of view.
     const observer = new ResizeObserver(followEnd);
     observer.observe(list);
+    observer.observe(box);
     return () => observer.disconnect();
   }, [followEnd]);
   // The composer grows with its text up to 40% of the screen, then scrolls inside itself.

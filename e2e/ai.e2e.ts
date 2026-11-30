@@ -142,6 +142,17 @@ try {
   check(scrolling.mainOverflow <= 1 && scrolling.pageOverflow <= 1, `a second scroll bar beside the chat list (main ${scrolling.mainOverflow}px, page ${scrolling.pageOverflow}px)`);
   check(scrolling.listOverflow > 200, "the long answer does not scroll in the chat list");
   check(scrolling.listFromEnd <= 2, `the chat did not open at its newest message (${scrolling.listFromEnd}px from the end)`);
+  // Content that arrives while the reader sits at the end is followed; content that arrives after they scrolled up is not.
+  const grow = () => page.evaluate(() => { const list = document.querySelector('[data-role="assistant"]')!.parentElement!; const block = document.createElement("li"); block.style.height = "400px"; list.append(block); const box = list.parentElement!; return new Promise<{ top: number; fromEnd: number }>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve({ top: box.scrollTop, fromEnd: box.scrollHeight - box.scrollTop - box.clientHeight })))); });
+  check((await grow()).fromEnd <= 2, "new content did not keep a reader at the end pinned there");
+  await page.locator('[data-role="assistant"]').first().evaluate((node) => { node.closest("div.overflow-y-auto")!.scrollTop = 0; });
+  const held = await grow();
+  check(held.top <= 2, `new content pulled a reader who scrolled up back down (scrollTop ${held.top})`);
+  // A taller composer takes room from the list: a reader at the end still sees the newest line.
+  await page.locator('[data-role="assistant"]').first().evaluate(async (node) => { const box = node.closest("div.overflow-y-auto")!; box.scrollTop = box.scrollHeight; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+  await composer.fill(Array.from({ length: 12 }, (_, line) => `draft ${line}`).join("\n"));
+  const afterGrow = await page.evaluate(() => new Promise<number>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { const box = document.querySelector('[data-role="assistant"]')!.closest("div.overflow-y-auto")!; resolve(box.scrollHeight - box.scrollTop - box.clientHeight); }))));
+  check(afterGrow <= 2, `a taller composer hid the newest message (${afterGrow}px from the end)`);
   console.log("ai ok: one scroll area, composer at the bottom and growing");
 
   // Rename and delete work against stored chats (and survive a reload).

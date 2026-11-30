@@ -83,6 +83,11 @@ const heldSearch = (part: { type: string }) => part.type.startsWith("tool-web_se
  * A searched message is kept and replayed as plain content. The provider's search call and reasoning are dropped, and so are the provider ids on every
  * remaining part: they point at items that are no longer sent, and OpenAI rejects a reasoning, function call or message item whose neighbour is missing.
  */
+/** The parts of a stopped answer that can be replayed: a tool call with no result yet (and step markers) are left out. */
+export function settledParts<T extends { type: string; state?: string }>(parts: T[]): T[] {
+  return parts.filter((part) => !part.type.startsWith("tool-") || part.state === "output-available" || part.state === "output-error" || part.state === "output-denied");
+}
+
 function withoutSearchItems<T extends { type: string }>(parts: T[]): T[] {
   return parts.filter((part) => !part.type.startsWith("tool-web_search") && part.type !== "reasoning").map((part) => {
     // providerMetadata, callProviderMetadata, resultProviderMetadata and any other *rovider*etadata key
@@ -490,6 +495,9 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
       }
       try {
         const result = streamText({
+          abortSignal: request.signal,
+          // Safety net: Stop or a closed tab must always release the continuation lock.
+          onAbort: () => { if (continuation) continuationsRunning.delete(chat.id); },
           model, system: body.context ? `${base}\n${sidecarPrompt(body.context)}` : base, tools, stopWhen: stepCountIs(8),
           messages: modelMessages,
         });
@@ -505,11 +513,15 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
             try {
               // A stream that failed before any output rejects here: onError above has logged it, and there is nothing to save.
               const usage = await Promise.resolve(result.totalUsage).catch(() => null);
-              if (!usage) return;
+              // A stopped or dropped stream has no usage, but tools may already have run: keep the message that carries them, or the chat forgets proposals and writes the user can still see.
+              // A tool call still running has no result, and replaying one makes every later turn of the chat fail: such parts are dropped.
+              const settled = usage ? responseMessage.parts : settledParts(responseMessage.parts);
+              if (!usage && !settled.some((part) => part.type.startsWith("tool-"))) return;
               // The provider's search results can be large (Anthropic adds encrypted content); the answer keeps only its source links.
-              const searched = responseMessage.parts.some((part) => part.type.startsWith("tool-web_search")) ? { ...responseMessage, parts: withoutSearchItems(responseMessage.parts) } : responseMessage;
+              const kept = { ...responseMessage, parts: settled };
+              const searched = settled.some((part) => part.type.startsWith("tool-web_search")) ? { ...kept, parts: withoutSearchItems(settled) } : kept;
               await store.saveMessage(chat.id, searched as unknown as ChatMessage, {
-                inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null, totalTokens: usage.totalTokens ?? null,
+                inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, totalTokens: usage?.totalTokens ?? null,
               });
             } finally { if (continuation) continuationsRunning.delete(chat.id); }
           },

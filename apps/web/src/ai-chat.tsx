@@ -5,7 +5,7 @@ import React from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, Check, ChevronRight, Copy, FilePlus, Globe, Pencil, RefreshCw, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, Copy, FilePlus, Globe, Pencil, RefreshCw, Square, ThumbsDown, ThumbsUp, Trash2 } from "lucide-react";
 import { formatDate, formatNumber, translate, translateDynamic } from "@weft/shared";
 import { Link, NavLink, useNavigate } from "react-router";
 import { paths } from "./routes";
@@ -231,6 +231,8 @@ export function createContinuationGate(send: () => void, isBusy: () => boolean, 
   let waiting = false;
   return {
     request() { if (isBusy()) waiting = true; else send(); },
+    /** The user pressed Stop: a held request is dropped. */
+    cancel() { waiting = false; },
     async settle(status: string) {
       if (status === "error") { waiting = false; return; }
       if (status !== "ready" || !waiting) return;
@@ -252,6 +254,7 @@ export function createConfirmationContinuation(options: { getMode: () => ChatMod
   return {
     onResolved(cards: Array<{ status: string; expiresAt: string }>) { if (shouldContinueAfterConfirmations(options.getMode(), cards)) gate.request(); },
     settle: gate.settle,
+    cancel: gate.cancel,
   };
 }
 
@@ -310,7 +313,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   const canSearchWeb = aiStatus?.webSearch === true;
   const queryClient = useQueryClient();
   const transport = React.useMemo(() => createChatTransport({ api: `${api}/api/ai/chat`, workspaceId: workspace.id, mode, skillId: selectedSkill?.id, webSearch: canSearchWeb && webSearch, context }), [workspace.id, mode, canSearchWeb, webSearch, selectedSkill?.id, context?.type, context?.id, context?.title]);
-  const { messages, sendMessage, status, error } = useChat({ id: chatId, messages: initial, transport, onFinish: () => { setSelectedSkill(null); void queryClient.invalidateQueries({ queryKey: chatsKey(workspace.id) }); onSent(); } });
+  const { messages, sendMessage, status, error, stop } = useChat({ id: chatId, messages: initial, transport, onFinish: ({ isAbort }) => { if (!isAbort) setSelectedSkill(null); void queryClient.invalidateQueries({ queryKey: chatsKey(workspace.id) }); onSent(); } });
   const busy = status === "submitted" || status === "streaming";
   React.useEffect(() => { let active = true; void post<SkillSummary[]>("/actions/list_skills", { workspaceId: workspace.id }).then((items) => { if (active) setSkills(items ?? []); }); return () => { active = false; }; }, [workspace.id]);
   const composerRef = React.useRef<HTMLTextAreaElement>(null);
@@ -364,7 +367,22 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
   function pickSkill(skill: SkillSummary) { setSelectedSkill(skill); setInput((value) => value.replace(/(?:^|\s)\/[^\s/]*$/, " ").trimStart()); }
   // The server continues a chat in the mode stored with its last message, not the dropdown's: the gate below must read the same one, or a switch made after sending either stalls the chat or earns a 409.
   const sentModeRef = React.useRef<ChatMode>(initialMode);
-  function send(text: string) { if (!text.trim() || busy) return; pinnedRef.current = true; sentModeRef.current = mode; void sendMessage({ text }); }
+  // A message typed while the assistant works interrupts it: the answer is stopped and the new message goes out once the chat is ready again. Sending at once would race the aborted request's cleanup.
+  const interjectionRef = React.useRef<string | null>(null);
+  function send(text: string) {
+    if (!text.trim()) return;
+    if (busy) { interjectionRef.current = text; continuationRef.current?.cancel(); void stop(); return; }
+    pinnedRef.current = true; sentModeRef.current = mode; void sendMessage({ text });
+  }
+  const sendRef = React.useRef(send);
+  sendRef.current = send;
+  React.useEffect(() => {
+    if (status !== "ready" && status !== "error") return;
+    const text = interjectionRef.current;
+    if (text === null) return;
+    interjectionRef.current = null;
+    sendRef.current(text);
+  }, [status]);
   // sendMessage() with no argument sends no new message: the SDK appends the continuation to the last assistant message, as the server does.
   const live = React.useRef({ mode, busy, sendMessage, ids: [] as string[], lastRole: undefined as string | undefined });
   const lastMessage = messages.at(-1);
@@ -409,11 +427,15 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
             {text && !(last && busy) && <AnswerActions text={text} workspace={workspace} onRegenerate={last && lastUser ? () => send(textOf(lastUser)) : undefined} />}
           </li>;
         })}
+        {busy && <li data-testid="ai-working" role="status" className="flex items-center gap-2 text-14 text-muted-foreground">
+          <span aria-hidden className="flex items-center gap-1">{[0, 1, 2].map((dot) => <span key={dot} style={{ animationDelay: `${dot * 200}ms` }} className="size-1.5 animate-pulse rounded-full bg-muted-foreground motion-reduce:animate-none" />)}</span>
+          {translate("ai.working")}
+        </li>}
       </ol>
     </div>
     <div className="w-full px-4 pb-2"><div className="mx-auto w-full max-w-3xl">
       {error && <p role="alert" className="mb-2 mt-0 text-14 text-destructive">{translate(error.message.includes("rate_limited") ? "ai.rateLimited" : "ai.failed")}</p>}
-      <Card as="form" ref={composerForm} onSubmit={(event) => { event.preventDefault(); const text = input.trim(); if (!text || busy) return; setInput(""); send(text); }} className="rounded-2xl p-3 shadow-sm sm:p-4">
+      <Card as="form" ref={composerForm} onSubmit={(event) => { event.preventDefault(); const text = input.trim(); if (!text || (busy && interjectionRef.current !== null)) return; setInput(""); send(text); }} className="rounded-2xl p-3 shadow-sm sm:p-4">
         <span title={translate("ai.contextHint")} className="mb-2 flex w-fit max-w-full items-center gap-1.5 thai-room truncate rounded-md border border-border px-2 py-1 text-14 text-foreground"><span className="sr-only">{translate("ai.contextPill")}: </span>{pill}</span>
         <label className="sr-only" htmlFor={`composer-${chatId}`}>{translate("ai.message")}</label>
         {selectedSkill && <Button type="button" onClick={() => setSelectedSkill(null)} className="mb-2 inline-flex rounded-md border border-border px-2 text-foreground">/{selectedSkill.name} · {translate(selectedSkill.scope === "personal" ? "skills.personal" : "skills.workspace")} ×</Button>}
@@ -438,7 +460,10 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
             </select>
             {canSearchWeb && <Button type="button" aria-pressed={webSearch} aria-label={translate("ai.webSearch")} title={translate(webSearch ? "ai.webSearch.on" : "ai.webSearch.off")} onClick={() => setWebSearch(!webSearch)} className={`inline-flex size-8 items-center justify-center border p-0 ${webSearch ? "border-ring bg-[var(--primary)]/10 text-foreground" : "border-border bg-card text-muted-foreground"}`}><Globe aria-hidden size={16} /></Button>}
           </div>
-          <Button variant="primary" type="submit" aria-label={translate("ai.send")} title={translate("ai.send")} disabled={busy || input.trim() === ""} className="size-8 p-0"><ArrowUp aria-hidden size={16} /></Button>
+          <div className="flex items-center gap-3">
+            {busy && <Button type="button" aria-label={translate("ai.stop")} title={translate("ai.stop")} onClick={() => { const queued = interjectionRef.current; interjectionRef.current = null; if (queued !== null) setInput((value) => value || queued); continuationRef.current?.cancel(); void stop(); }} className="size-8 border border-border bg-card p-0 text-foreground hover:bg-accent"><Square aria-hidden size={14} fill="currentColor" /></Button>}
+            <Button variant="primary" type="submit" aria-label={translate(busy ? "ai.sendInterrupt" : "ai.send")} title={translate(busy ? "ai.sendInterrupt" : "ai.send")} disabled={input.trim() === ""} className="size-8 p-0"><ArrowUp aria-hidden size={16} /></Button>
+          </div>
         </div>
       </Card>
       <p className="py-2 text-center text-12 text-muted-foreground">{translate("ai.disclaimer")}</p>

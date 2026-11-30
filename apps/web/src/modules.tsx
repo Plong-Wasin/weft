@@ -198,7 +198,7 @@ export function ModulesPage({ workspaceId, workspaceSlug, projectKey, projectId,
     <PageHeader level={2} title={<><Package aria-hidden size={20} />{t("modules.title")}</>} actions={<>
         <label className="flex items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground pointer-coarse:min-h-11"><Checkbox hitArea="overlay" checked={archived} onChange={(event) => setArchived(event.target.checked)} />{t("modules.showArchived")}</label>
         <div role="group" aria-label={t("modules.display")} className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">{toggle("list", <List aria-hidden size={15} />)}{toggle("grid", <LayoutGrid aria-hidden size={15} />)}</div>
-        {canWrite && !archived && <Button type="button" className={primaryButton} onClick={() => setForm({})}><Plus aria-hidden size={14} />{t("modules.addNew")}</Button>}
+        {canWrite && !archived && <Button variant="primary" type="button" className={primaryButton} onClick={() => setForm({})}><Plus aria-hidden size={14} />{t("modules.addNew")}</Button>}
     </>} className="border-b border-border pb-3" />
     <div data-testid="module-filters" className="grid grid-cols-2 items-end gap-3 rounded-xl border border-border bg-card p-3 xl:grid-cols-6">
       <label className="col-span-2 xl:col-span-1 grid min-w-0 gap-1 text-sm font-medium">{t("modules.searchModules")}<Input type="search" className="h-11" aria-label={t("modules.searchModules")} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
@@ -212,7 +212,7 @@ export function ModulesPage({ workspaceId, workspaceSlug, projectKey, projectId,
     {note && <p role="alert" className="m-0 px-4 py-2 text-destructive">{note}</p>}
     {modules?.length === 0 && (archived || search || statusFilter || leadFilter || memberFilter || dateFrom || dateTo
       ? <EmptyState title={search || statusFilter || leadFilter || memberFilter || dateFrom || dateTo ? t("modules.noMatches") : t("modules.empty")} />
-      : <EmptyState title={t("modules.empty")} description={t("modules.emptyHint")} action={canWrite ? <Button type="button" className={primaryButton} onClick={() => setForm({})}><Plus aria-hidden size={14} />{t("modules.createFirst")}</Button> : undefined} />)}
+      : <EmptyState title={t("modules.empty")} description={t("modules.emptyHint")} action={canWrite ? <Button variant="primary" type="button" className={primaryButton} onClick={() => setForm({})}><Plus aria-hidden size={14} />{t("modules.createFirst")}</Button> : undefined} />)}
     {display === "list"
       ? <ul aria-label={t("modules.title")} className="m-0 grid list-none gap-1 rounded-xl border border-border bg-card p-1 empty:hidden">{(modules ?? []).map((module) => <li key={module.id} data-testid={`module-row-${module.name}`} className="flex flex-wrap items-center gap-3 rounded-lg px-4 py-3 transition-colors hover:bg-accent">
         <ProgressRing percent={module.progress.percent} />
@@ -321,7 +321,7 @@ export function ModuleDetailPage({ workspaceId, workspaceSlug, projectKey, proje
       </nav>
       <div className="ml-auto flex items-center gap-2">
         <DetailsPanelToggle open={detailsPanel.open} onToggle={detailsPanel.toggle} panelId="module-details-panel" />
-        {editable && <Button type="button" className={primaryButton} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("modules.addWorkItems")}</Button>}
+        {editable && <Button variant="primary" type="button" className={primaryButton} onClick={() => setAdding(true)}><Plus aria-hidden size={14} />{t("modules.addWorkItems")}</Button>}
         <ModuleMenu module={module} canWrite={canWrite} canAdmin={canAdmin} onEdit={() => setEditing(true)}
           onArchive={() => void run(module.archived ? "unarchive_module" : "archive_module", { moduleId })}
           onDelete={async () => {

@@ -128,6 +128,27 @@ async function seed(client: WeftClient, slug: string) {
   return { items, cycleId: cycles[0]!.id, moduleId: modules[0]!.id, viewId: views[0]!.id, pageId: pages[0]!.id };
 }
 
+/** The primary button's label stays readable (contrast 4.5:1) while the pointer is over it. */
+async function primaryHoverDefects(page: Page, label: string): Promise<string[]> {
+  const button = page.locator("form button:not([disabled])").last();
+  if (!(await button.isVisible().catch(() => false))) return [`${label} primary-hover: no submit button on the auth screen`];
+  await button.hover();
+  const ratio = await button.evaluate((el) => {
+    // A 1x1 canvas turns any CSS colour (oklch, color-mix, alpha) into sRGB; the button's background is laid over the page's.
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const paint = (layers: string[]) => { context.clearRect(0, 0, 1, 1); for (const layer of layers) { context.fillStyle = layer; context.fillRect(0, 0, 1, 1); } return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const style = getComputedStyle(el);
+    const page = getComputedStyle(document.body).backgroundColor;
+    const background = paint([page, style.backgroundColor]);
+    const text = paint([`rgb(${background.join(",")})`, style.color]);
+    const luminance = ([r, g, b]: number[]) => [r, g, b].map((v) => { const c = v! / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const [light, dark] = [luminance(background), luminance(text)].sort((a, b) => b - a);
+    return (light! + 0.05) / (dark! + 0.05);
+  });
+  await page.mouse.move(0, 0);
+  return ratio < 4.5 ? [`${label} primary-hover: label contrast ${ratio.toFixed(2)}:1 while hovered`] : [];
+}
+
 type Screen = { name: string; path: string; ready?: (page: Page) => Locator; guest?: boolean; pickers?: boolean };
 
 // Popover panels carry data-popover-panel; dropdown menus (Base UI) render role="menu"; the editor link form is form.link-dialog.
@@ -256,6 +277,10 @@ try {
           if (sideways.page > 0 || sideways.main > 0) failures.push(`${label} scrolls sideways: ${JSON.stringify(sideways)}`);
           if (await page.getByText(/not found|ไม่พบ/i).first().isVisible().catch(() => false) && screen.name !== "auth") failures.push(`${label} shows a not-found screen`);
           failures.push(...await screenDefects(page, label, { signedIn: !screen.guest }));
+          // The language under test must be the language on screen: a signed-in account's own language wins over the stored one.
+          const shown = await page.evaluate(() => document.documentElement.lang);
+          if (shown !== locale) failures.push(`${label} shows language "${shown}", expected "${locale}"`);
+          if (screen.name === "auth") failures.push(...await primaryHoverDefects(page, label));
           failures.push(...await controlOverflowDefects(page, label));
           if (screen.pickers) await openPickers(page, label, screen.name === "peek" ? '[role="dialog"]' : "main");
         } catch (error) {

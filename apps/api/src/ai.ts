@@ -471,9 +471,11 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
       const base = webSearch ? `${withSkills}\n${webSearchPrompt}` : withSkills;
       // Earlier searches stay in the answer text and its sources; the provider's own search calls are not replayed.
       // A message that held a search is replayed as plain text: the provider's search call, reasoning and item ids point at items the replay no longer sends, and OpenAI rejects such a dangling reference.
-      const replay = history.map(({ id: _id, ...rest }) => {
-        if (!rest.parts.some(heldSearch)) return rest;
-        return { ...rest, parts: withoutSearchItems(rest.parts) };
+      // Earlier reasoning is not replayed either: Anthropic binds each thinking block's signature to the system prompt and tools of its request, and both change with the Chat mode, Skills, Web search and context, so a stale block is rejected with a 400 and the chat cannot continue. Anthropic ignores thinking from finished turns anyway. A message left with no part is dropped.
+      const replay = history.flatMap(({ id: _id, ...rest }) => {
+        const kept = rest.role === "assistant" ? rest.parts.filter((part) => part.type !== "reasoning") : rest.parts;
+        if (kept.length === 0) return [];
+        return [kept.some(heldSearch) ? { ...rest, parts: withoutSearchItems(kept) } : { ...rest, parts: kept }];
       });
       if (continuation) replay.push({ role: "user", parts: [{ type: "text", text: "Continue the user's request using the Confirmation outcomes in the conversation. If more changes are needed, propose them as new Write actions; otherwise explain the result." }] });
       // The Skill's instructions reach the model for this request only; the stored message keeps just the reference.

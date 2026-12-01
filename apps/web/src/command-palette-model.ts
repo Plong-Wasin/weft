@@ -11,11 +11,17 @@ export const paletteKeys = {
   Escape: { action: "close", key: "Esc", describe: "shortcuts.paletteClose" },
 } as const satisfies Record<string, { action: string; key: string; describe: MessageKey }>;
 
-export type ShortcutKeyEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & { defaultPrevented?: boolean };
+export type ShortcutKeyEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & { code?: string; defaultPrevented?: boolean };
 
-/** Cmd+K on Mac or Ctrl+K elsewhere opens and closes the palette. Alt or Shift combinations are other shortcuts, and a key an editor already handled (Cmd+K makes a link inside text) is left to it. */
+/** The K key: the letter it types, or, on a non-Latin layout such as Thai where `key` is another script, its physical position. A Latin layout keeps what it types, so Dvorak's physical K (a "t") is not K. */
+function isKKey(event: ShortcutKeyEvent): boolean {
+  if (event.key.toLowerCase() === "k") return true;
+  return !/^[a-z]$/i.test(event.key) && event.code === "KeyK";
+}
+
+/** Cmd+K on Mac or Ctrl+K elsewhere opens and closes the palette, on any keyboard layout. Alt or Shift combinations are other shortcuts, and a key an editor already handled (Cmd+K makes a link inside text) is left to it. */
 export function isPaletteToggle(event: ShortcutKeyEvent): boolean {
-  return !event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
+  return !event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && isKKey(event);
 }
 
 /** Mac shows the Command symbol and other systems show Ctrl. */

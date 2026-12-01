@@ -92,25 +92,18 @@ for (const [seed, runs] of [[0x4a19, 300], [4242, 500], [7, 500], [90210, 500]] 
   }
 }, 120_000);
 
-for (const seed of [4242, 1, 2, 3]) test(`nested container compositions at depth four are saved without text loss (seed ${seed}, 500 documents)`, () => {
+// One pass per seed checks two properties on the same documents (the generator is one random stream, so 500 documents contain the old 400 as a prefix): the text survives a save, and the cached document is what a parse of the stored Markdown gives (the Markdown wins),
+// for document input (derived storage) and for Markdown input (verbatim storage).
+for (const seed of [4242, 1, 2, 3]) test(`nested container compositions at depth four are saved without text loss and cache what the stored Markdown parses to (seed ${seed}, 500 documents)`, () => {
+  const parse = (markdown: string) => markdownToDocWithWarnings(markdown, { trustedSource: true, preserveStableReferences: true }).document;
   containerDocuments(seed, 500).forEach((document, index) => {
     let prepared: ReturnType<typeof prepareRichText>;
     try { prepared = prepareRichText(document, undefined, "content", "contentMarkdown", {}, "derived"); }
     catch (error) { throw new Error(`seed=${seed} index=${index} ${error instanceof Error ? error.message : error} document=${JSON.stringify(document)}`); }
-    const stored = markdownToDocWithWarnings(prepared.markdown, { trustedSource: true, preserveStableReferences: true }).document;
+    const stored = parse(prepared.markdown);
     expect(richTextTextContent(stored), `seed=${seed} index=${index}`).toEqual(richTextTextContent(document));
-  });
-}, 120_000);
-
-
-// The cached document is what a parse of the stored Markdown gives: the Markdown wins. Checked for document input (derived storage) and for Markdown input (verbatim storage).
-for (const seed of [4242, 1, 2, 3]) test(`the cached document equals a parse of the stored Markdown, for document and Markdown input (seed ${seed}, 400 documents)`, () => {
-  containerDocuments(seed, 400).forEach((document, index) => {
-    const viaDocument = prepareRichText(document, undefined, "content", "contentMarkdown", {}, "derived");
-    const parse = (markdown: string) => markdownToDocWithWarnings(markdown, { trustedSource: true, preserveStableReferences: true }).document;
-    expect(viaDocument.document, `document input seed=${seed} index=${index}`).toEqual(parse(viaDocument.markdown));
-    const written = richTextMarkdown(document).markdown;
-    const viaMarkdown = prepareRichText(undefined, written, "content", "contentMarkdown", {}, "verbatim");
+    expect(prepared.document, `document input seed=${seed} index=${index}`).toEqual(stored);
+    const viaMarkdown = prepareRichText(undefined, richTextMarkdown(document).markdown, "content", "contentMarkdown", {}, "verbatim");
     expect(viaMarkdown.document, `markdown input seed=${seed} index=${index}`).toEqual(parse(viaMarkdown.markdown));
   });
 }, 180_000);

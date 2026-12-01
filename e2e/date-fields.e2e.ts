@@ -102,6 +102,7 @@ try {
   await page.keyboard.press("Enter");
   const panel = page.locator("[data-date-picker]");
   await panel.waitFor();
+  await saveShot(page, { path: ".local/shots/ui-04/date-field-open.png" });
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "detached" });
   await trigger.click();
@@ -112,7 +113,6 @@ try {
   check(!!before && !!after && after > before, `ArrowRight did not move the focused day (${before} -> ${after})`);
   await page.keyboard.press("PageDown");
   check((await page.evaluate(() => (document.activeElement as HTMLElement).dataset.date))!.slice(0, 7) > after!.slice(0, 7), "PageDown did not move to the next month");
-  await saveShot(page, { path: ".local/shots/ui-04/date-field-open.png" });
   console.log("date-fields e2e passed");
   await browser.close();
 } catch (error) {

@@ -17,6 +17,7 @@ import { DetailsPanelToggle, useDetailsPanel } from "./details-panel";
 import { Checkbox } from "@/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/tabs";
 import { Input } from "@/ui/input";
+import { DatePicker } from "@/ui/date-picker";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/ui/dropdown-menu";
 type Call = <T>(name: string, body: unknown) => Promise<T | null>;
 type Run = <T>(name: string, body: unknown) => Promise<{ data: T } | { error: string }>;
@@ -100,8 +101,8 @@ function CycleModal({ action, projectId, workspaceId, cycle, onClose, onSaved }:
       <label>{t("cycles.name")}<Input autoFocus required value={name} onChange={(event) => setName(event.target.value)} /></label>
       <div className="grid gap-1 text-sm text-muted-foreground"><span>{t("workItems.description")}</span><DescriptionEditor workspaceId={workspaceId} owner={cycle ? { ownerType: "cycle", ownerId: cycle.id } : undefined} mentionPeople={mentionPeople} initial={description} editable onChange={setDescription} /></div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label>{t("cycles.start")}<Input required type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
-        <label>{t("cycles.end")}<Input required type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+        <label>{t("cycles.start")}<DatePicker required label={t("cycles.start")} value={startDate} max={endDate || undefined} onChange={setStartDate} /></label>
+        <label>{t("cycles.end")}<DatePicker required field="due" label={t("cycles.end")} value={endDate} min={startDate || undefined} onChange={setEndDate} /></label>
       </div>
       {overlap.length > 0 && <p role="status" data-testid="cycle-overlap" className="m-0 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-foreground">{t("cycles.overlap").replace("{names}", overlap.join(", "))}</p>}
       {note && <p role="alert" className="m-0 text-destructive">{note}</p>}

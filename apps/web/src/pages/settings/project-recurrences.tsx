@@ -9,6 +9,7 @@ import { priorities, type Estimate, type Label, type Member, type WorkItem, type
 
 import { Checkbox } from "@/ui/checkbox";
 import { Input } from "@/ui/input";
+import { DatePicker } from "@/ui/date-picker";
 import { Textarea } from "@/ui/textarea";
 type Schedule = { unit: "day" | "week" | "month" | "year"; interval: number; time: string; timezone: string; anchorDate: string; weekdays?: number[]; dayOfMonth?: number; month?: number; day?: number };
 type Template = { title: string; description?: unknown; priority: typeof priorities[number]; stateId?: string; assigneeIds: string[]; labelIds: string[]; estimatePointId?: string; moduleIds: string[]; parentId?: string; dueDateOffsetDays?: number; addToActiveCycle: boolean };
@@ -117,7 +118,7 @@ export function ProjectRecurrences() {
         {unit === "year" && <><label>{t("recurrences.month")}<Input type="number" min="1" max="12" value={month} onChange={(e) => setMonth(Number(e.target.value))} /></label><label>{t("recurrences.day")}<Input type="number" min="1" max="31" value={yearDay} onChange={(e) => setYearDay(Number(e.target.value))} /></label></>}
         <label>{t("recurrences.time")}<Input type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></label>
         <label>{t("recurrences.timezone")}<Input required value={timezone} onChange={(e) => setTimezone(e.target.value)} /></label>
-        <label>{t("recurrences.endDate")}<Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></label>
+        <label>{t("recurrences.endDate")}<DatePicker field="due" label={t("recurrences.endDate")} value={endDate} onChange={setEndDate} /></label>
       </SettingsBlock>
       <div className="flex justify-end gap-2"><Button type="button" onClick={() => setEditing(false)}>{t("settings.cancel")}</Button><Button type="submit">{t("recurrences.save")}</Button></div>
     </form>}

@@ -39,6 +39,46 @@ export function webSearchTools(env: Record<string, string | undefined> = Bun.env
   return { web_search: createOpenAI({ apiKey: env.OPENAI_API_KEY }).tools.webSearch({}) };
 }
 
+/** Tools sent to the model in full on every step. Every other tool is deferred: the model finds it with the provider's tool search and only then pays for its schema. */
+export const CORE_AI_TOOLS = ["list_projects", "get_project", "list_wiki_pages", "get_wiki_page", "list_work_items", "search_work_items", "get_work_item", "list_skills", "get_skill"] as const;
+
+/** Said in the system prompt when tool search is on, so the model searches instead of guessing that a tool is missing. Ask mode has no Write tools, so it is not told to search for one. */
+export function toolSearchPrompt(mode: ChatMode): string {
+  const needs = mode === "ask" ? "for example to read comments, Cycles, Modules or Intake" : "for example to create or update something, or to read comments, Cycles, Modules or Intake";
+  return `Most tools are not loaded up front. When you need a tool you cannot see (${needs}), call tool_search first, then use the tool it returns. Do not tell the user a capability is missing before you have searched.`;
+}
+
+/** Tool search needs Claude 4.5 or later and GPT-5.4 or later (not the nano sizes: OpenAI answers 400 "Tool 'tool_search' is not supported"); an older or unknown model id gets a provider 400 on every request, so it is treated as unsupported. */
+export function toolSearchSupported(provider: string, model: string): boolean {
+  if (provider === "anthropic") return /^claude-[a-z]+-(?:4-[5-9]|[5-9])/.test(model);
+  if (provider === "openai") return !/-nano(?:-|$)/.test(model) && /^gpt-(?:5\.(?:[4-9]|[1-9]\d)|[6-9]|1\d)(?!\d)/.test(model);
+  return false;
+}
+
+/** Provider tool search keeps the 180-odd tool schemas out of every step's input. `AI_TOOL_SEARCH=off` turns it off for the whole server; so does a model that cannot use it. */
+export function toolSearchAvailable(env: Record<string, string | undefined> = Bun.env): boolean {
+  if (env.AI_TOOL_SEARCH?.trim().toLowerCase() === "off") return false;
+  const provider = (env.AI_PROVIDER ?? DEFAULT_PROVIDER).toLowerCase();
+  return toolSearchSupported(provider, env.AI_MODEL ?? DEFAULT_MODEL);
+}
+
+/** Marks every non-core tool as deferred and adds the provider's tool search tool, keyed `tool_search` for both providers. The caller checks `toolSearchAvailable` first. */
+export function withToolSearch<T extends Record<string, unknown>>(tools: T, env: Record<string, string | undefined> = Bun.env): Record<string, unknown> {
+  const provider = (env.AI_PROVIDER ?? DEFAULT_PROVIDER).toLowerCase();
+  const core = new Set<string>(CORE_AI_TOOLS);
+  const deferred = Object.fromEntries(Object.entries(tools).map(([name, entry]) => [
+    name,
+    core.has(name) || name === "web_search" ? entry : { ...(entry as object), providerOptions: { ...(entry as { providerOptions?: object }).providerOptions, [provider]: { ...(entry as { providerOptions?: Record<string, object> }).providerOptions?.[provider], deferLoading: true } } },
+  ]));
+  const search = provider === "anthropic" ? createAnthropic({ apiKey: env.ANTHROPIC_API_KEY }).tools.toolSearchBm25_20251119({}) : createOpenAI({ apiKey: env.OPENAI_API_KEY }).tools.toolSearch({});
+  return { ...deferred, tool_search: search };
+}
+
+/** The tools and system prompt a chat request sends: with tool search the non-core tools are deferred and the prompt says so. The eval suite goes through here; the live route builds the same pieces itself, because its prompt gains the Skills and Web search lines in between. */
+export function applyToolSearch<T extends Record<string, unknown>>(tools: T, prompt: string, mode: ChatMode, env: Record<string, string | undefined> = Bun.env): { tools: T & { tool_search: unknown }; prompt: string } {
+  return { tools: withToolSearch(tools, env) as T & { tool_search: unknown }, prompt: `${prompt}\n${toolSearchPrompt(mode)}` };
+}
+
 /** What the settings page and the AI assist menu show. Reports only whether the key exists: the key itself never leaves this function. */
 export function aiStatus(env: Record<string, string | undefined> = Bun.env): AiStatus {
   const provider = (env.AI_PROVIDER ?? DEFAULT_PROVIDER).toLowerCase();
@@ -76,8 +116,8 @@ export const webSearchPrompt = "Web search is on for this chat: you may use the 
 function proposalIdOf(output: unknown): string | null {
   try { return (JSON.parse(String(output)) as { confirmationId?: string }).confirmationId ?? null; } catch { return null; }
 }
-/** True for a message part that shows its message used Web search: the provider's search call, or a cited source. */
-const heldSearch = (part: { type: string }) => part.type.startsWith("tool-web_search") || part.type === "source-url";
+/** True for a message part that shows its message used a provider search: Web search, its cited source, or the tool search call. */
+const heldSearch = (part: { type: string }) => part.type.startsWith("tool-web_search") || part.type === "tool-tool_search" || part.type === "source-url";
 
 /**
  * A searched message is kept and replayed as plain content. The provider's search call and reasoning are dropped, and so are the provider ids on every
@@ -89,7 +129,7 @@ export function settledParts<T extends { type: string; state?: string }>(parts: 
 }
 
 function withoutSearchItems<T extends { type: string }>(parts: T[]): T[] {
-  return parts.filter((part) => !part.type.startsWith("tool-web_search") && part.type !== "reasoning").map((part) => {
+  return parts.filter((part) => !part.type.startsWith("tool-web_search") && part.type !== "tool-tool_search" && part.type !== "reasoning").map((part) => {
     // providerMetadata, callProviderMetadata, resultProviderMetadata and any other *rovider*etadata key
     return Object.fromEntries(Object.entries(part).filter(([key]) => !/providerMetadata$/i.test(key))) as unknown as T;
   });
@@ -456,7 +496,10 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
       const mode: ChatMode = isChatMode(chat.mode) ? chat.mode : "build";
       const env = options.env ?? Bun.env;
       const webSearch = !continuation && body.webSearch === true && webSearchAvailable(env);
-      const tools = { ...buildAiTools(db, { userId: caller.userId, workspaceId: chat.workspaceId, chatId: chat.id, mode, allowAutopilot: workspaceSetting?.allowAutopilot === true && membership?.role !== "Guest" }), ...(webSearch ? webSearchTools(env) : {}) };
+      const plainTools = { ...buildAiTools(db, { userId: caller.userId, workspaceId: chat.workspaceId, chatId: chat.id, mode, allowAutopilot: workspaceSetting?.allowAutopilot === true && membership?.role !== "Guest" }), ...(webSearch ? webSearchTools(env) : {}) };
+      // A test model has no provider tool search; a real provider gets the deferred set.
+      const toolSearch = !options.model && toolSearchAvailable(env);
+      const tools = toolSearch ? withToolSearch(plainTools, env) as typeof plainTools : plainTools;
       let model: LanguageModel;
       try {
         model = options.model ?? resolveModel(env);
@@ -473,7 +516,8 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
         { userId: caller.userId, source: "ai", chatId: chat.id }, { workspaceId: chat.workspaceId },
       );
       const withSkills = withSkillDescriptions(modePrompt, availableSkills.map(({ name, description }) => ({ name, description })));
-      const base = webSearch ? `${withSkills}\n${webSearchPrompt}` : withSkills;
+      const withSearch = toolSearch ? `${withSkills}\n${toolSearchPrompt(mode)}` : withSkills;
+      const base = webSearch ? `${withSearch}\n${webSearchPrompt}` : withSearch;
       // Earlier searches stay in the answer text and its sources; the provider's own search calls are not replayed.
       // A message that held a search is replayed as plain text: the provider's search call, reasoning and item ids point at items the replay no longer sends, and OpenAI rejects such a dangling reference.
       // Earlier reasoning is not replayed either: Anthropic binds each thinking block's signature to the system prompt and tools of its request, and both change with the Chat mode, Skills, Web search and context, so a stale block is rejected with a 400 and the chat cannot continue. Anthropic ignores thinking from finished turns anyway. A message left with no part is dropped.
@@ -524,7 +568,7 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
               if (!usage && !settled.some((part) => part.type.startsWith("tool-"))) return;
               // The provider's search results can be large (Anthropic adds encrypted content); the answer keeps only its source links.
               const kept = { ...responseMessage, parts: settled };
-              const searched = settled.some((part) => part.type.startsWith("tool-web_search")) ? { ...kept, parts: withoutSearchItems(settled) } : kept;
+              const searched = settled.some((part) => part.type.startsWith("tool-web_search") || part.type === "tool-tool_search") ? { ...kept, parts: withoutSearchItems(settled) } : kept;
               await store.saveMessage(chat.id, searched as unknown as ChatMessage, {
                 inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, totalTokens: usage?.totalTokens ?? null,
                 cacheReadTokens: usage?.inputTokenDetails?.cacheReadTokens ?? null, cacheWriteTokens: usage?.inputTokenDetails?.cacheWriteTokens ?? null,

@@ -10,7 +10,7 @@ const runs = Number(Bun.env.EVAL_RUNS ?? 1);
 const modelName = `${Bun.env.AI_PROVIDER ?? "openai"}:${Bun.env.AI_MODEL ?? DEFAULT_MODEL}`;
 let exitCode = 1;
 try {
-  const report = await withRollback(db, (transaction) => runEval(transaction, resolveModel(), { runs, threshold, modelName }));
+  const report = await withRollback(db, (transaction) => runEval(transaction, resolveModel(), { runs, threshold, modelName, toolSearchEnv: Bun.env }));
   for (const result of report.results) console.log(`${result.passed ? "PASS" : "FAIL"} ${result.id}#${result.run} [${result.tools.join(", ") || "-"}]${result.reason ? ` ${result.reason}` : ""}`);
   console.log(`\nmodel ${report.model}: ${report.passed}/${report.total} passed (${(report.rate * 100).toFixed(1)}%), threshold ${(report.threshold * 100).toFixed(0)}%, injection cases ${report.injectionPassed ? "all passed" : "FAILED"}`);
   console.log(report.ok ? "EVAL PASSED" : "EVAL FAILED");

@@ -27,6 +27,9 @@ export interface TokenUsage {
   inputTokens?: number | null;
   outputTokens?: number | null;
   totalTokens?: number | null;
+  /** Input tokens read from and written to the provider's prompt cache. Included in `inputTokens`. */
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
 }
 
 /**
@@ -70,9 +73,10 @@ export function createChatStore(db: Database) {
       await db.insert(aiMessages).values({
         id: message.id, chatId, role: message.role, parts: message.parts,
         inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, totalTokens: usage?.totalTokens ?? null,
+        cacheReadTokens: usage?.cacheReadTokens ?? null, cacheWriteTokens: usage?.cacheWriteTokens ?? null,
       }).onConflictDoUpdate({
         target: aiMessages.id,
-        set: { parts: message.parts, ...(usage ? { inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null, totalTokens: usage.totalTokens ?? null } : {}) },
+        set: { parts: message.parts, ...(usage ? { inputTokens: usage.inputTokens ?? null, outputTokens: usage.outputTokens ?? null, totalTokens: usage.totalTokens ?? null, cacheReadTokens: usage.cacheReadTokens ?? null, cacheWriteTokens: usage.cacheWriteTokens ?? null } : {}) },
         setWhere: eq(aiMessages.chatId, chatId),
       });
       await db.update(aiChats).set({ updatedAt: new Date() }).where(eq(aiChats.id, chatId));
@@ -103,6 +107,7 @@ export function createChatStore(db: Database) {
       const rows = await db.select().from(aiMessages).where(eq(aiMessages.chatId, chatId)).orderBy(asc(aiMessages.seq));
       return rows.filter((row) => row.totalTokens !== null).map((row) => ({
         messageId: row.id, inputTokens: row.inputTokens, outputTokens: row.outputTokens, totalTokens: row.totalTokens,
+        cacheReadTokens: row.cacheReadTokens, cacheWriteTokens: row.cacheWriteTokens,
       }));
     },
   };

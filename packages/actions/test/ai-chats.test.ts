@@ -44,12 +44,12 @@ test.concurrent("recents order by latest activity and messages keep their order 
     const second = await store.upsertChat({ id: crypto.randomUUID(), workspaceId: workspace.id, userId: alice.id, title: "Second" });
     await store.saveMessage(first!.id, message("a", "user", "q"));
     await store.saveMessage(first!.id, message("b", "assistant", "answer"), { inputTokens: 10, outputTokens: 5, totalTokens: 15 });
-    await store.saveMessage(first!.id, message("b", "assistant", "answer v2"), { inputTokens: 11, outputTokens: 6, totalTokens: 17 });
+    await store.saveMessage(first!.id, message("b", "assistant", "answer v2"), { inputTokens: 11, outputTokens: 6, totalTokens: 17, cacheReadTokens: 8, cacheWriteTokens: 3 });
     expect((await store.listChats(alice.id, workspace.id)).map((row) => row.title)).toEqual(["First", "Second"]);
     const loaded = await store.getChat(alice.id, first!.id);
     expect(loaded!.messages.map((row) => row.id)).toEqual(["a", "b"]);
     expect(loaded!.messages[1]!.parts).toEqual([{ type: "text", text: "answer v2" }]);
-    expect(await store.usage(first!.id)).toEqual([{ messageId: "b", inputTokens: 11, outputTokens: 6, totalTokens: 17 }]);
+    expect(await store.usage(first!.id)).toEqual([{ messageId: "b", inputTokens: 11, outputTokens: 6, totalTokens: 17, cacheReadTokens: 8, cacheWriteTokens: 3 }]);
     expect(second!.title).toBe("Second");
   });
 });

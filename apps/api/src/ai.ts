@@ -500,6 +500,8 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
           onAbort: () => { if (continuation) continuationsRunning.delete(chat.id); },
           model, system: body.context ? `${base}\n${sidecarPrompt(body.context)}` : base, tools, stopWhen: stepCountIs(8),
           messages: modelMessages,
+          // Input caching: the history is resent whole on every turn and on every step of the tool loop. Anthropic caches only behind an explicit breakpoint (the request-level one moves forward as the chat grows); OpenAI caches the longest repeated prefix by itself, and the key keeps one chat's requests on the same cache. Each provider reads only its own key.
+          providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } }, openai: { promptCacheKey: chat.id } },
         });
         return result.toUIMessageStreamResponse({
           sendSources: true,
@@ -522,6 +524,7 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
               const searched = settled.some((part) => part.type.startsWith("tool-web_search")) ? { ...kept, parts: withoutSearchItems(settled) } : kept;
               await store.saveMessage(chat.id, searched as unknown as ChatMessage, {
                 inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, totalTokens: usage?.totalTokens ?? null,
+                cacheReadTokens: usage?.inputTokenDetails?.cacheReadTokens ?? null, cacheWriteTokens: usage?.inputTokenDetails?.cacheWriteTokens ?? null,
               });
             } finally { if (continuation) continuationsRunning.delete(chat.id); }
           },

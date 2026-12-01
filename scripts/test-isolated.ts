@@ -17,9 +17,10 @@ import { SQL } from "bun";
 const args = Bun.argv.slice(2);
 const verbose = args.includes("--verbose");
 const keep = args.includes("--keep");
+const timings = args.includes("--timings");
 const withSlow = args.includes("--slow");
 const workersFlag = args.find((arg) => arg.startsWith("--workers="));
-const testArgs: string[] = args.filter((arg) => arg !== "--verbose" && arg !== "--keep" && arg !== "--slow" && arg !== workersFlag);
+const testArgs: string[] = args.filter((arg) => arg !== "--verbose" && arg !== "--keep" && arg !== "--timings" && arg !== "--slow" && arg !== workersFlag);
 // An argument that is not a flag names a file or a test filter: that run stays in one process.
 // Twenty tests at once in each of eight processes starves the database and the CPU; four per file keeps the 5 s test timeout honest.
 if (!testArgs.some((arg) => arg.startsWith("--max-concurrency"))) testArgs.push("--max-concurrency=4");
@@ -67,6 +68,8 @@ let copying: Promise<void> = Promise.resolve();
 const created: string[] = [];
 /** Drops that run while the worker moves to its next file; the run waits for them before the timing-sensitive lane and before it exits. */
 const dropping: Promise<void>[] = [];
+/** Wall time of each test process, for `--timings`. */
+const fileMs = new Map<string, number>();
 const create = async (sql: string, name: string) => { await admin.unsafe(sql); created.push(name); };
 let code = 1;
 try {
@@ -111,11 +114,24 @@ try {
       const again = [...pure];
       await drain("pure-again", () => again.shift());
     };
-    await Promise.all([runPure(), ...Array.from({ length: count }, (_, index) => drain(`w${index}`, () => queue.shift()))]);
+    // The batch takes the first worker's slot, so no more processes run at once than `count`: one extra process pushed heavy API tests past the 5 s timeout.
+    const poolStarted = Date.now();
+    await Promise.all(Array.from({ length: count }, async (_, index) => {
+      if (index === 0) await runPure();
+      await drain(`w${index}`, () => queue.shift());
+    }));
+    const poolSeconds = Math.round((Date.now() - poolStarted) / 1000);
     // A drop still running would load the machine under the timing-sensitive files.
     await Promise.all(dropping);
     // The timing-sensitive files run once the pool is done and the machine is quiet, a few at a time: most of their time is waiting on purpose, not computing. With two workers or fewer (a two-core CI runner) they run one at a time, because two of them side by side use up the cores their deadlines count on.
-    await Promise.all(Array.from({ length: Math.min(count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
+    const aloneStarted = Date.now();
+    await Promise.all(Array.from({ length: Math.min(count > 6 ? 4 : count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
+    if (timings) {
+      const poolWork = [...fileMs].filter(([name]) => !timingSensitive.test(name) && !slow.test(name)).reduce((sum, [, ms]) => sum + ms, 0);
+      console.log(`pool work ${Math.round(poolWork / 1000)}s over ${count} workers = ${Math.round(poolWork / 1000 / count)}s if perfectly shared`);
+      console.log(`pool ${poolSeconds}s, timing-sensitive lane ${Math.round((Date.now() - aloneStarted) / 1000)}s`);
+      for (const [name, ms] of [...fileMs].sort((a, b) => b[1] - a[1]).slice(0, 30)) console.log(`${String(Math.round(ms)).padStart(7)} ms  ${name}`);
+    }
     console.log(`${totals.pass} pass\n${totals.fail} fail\nRan ${totals.tests} tests across ${total} files in ${Math.round((Date.now() - started) / 1000)}s`);
     console.log(`logs: ${logDir}/${prefix}_*.log`);
     code = totals.fail === 0 && totals.failedFiles === 0 ? 0 : 1;
@@ -146,9 +162,11 @@ async function runFile(file: string, bunArgs: string[], totals: { pass: number; 
 async function runFileOn(database: string, files: string | string[], bunArgs: string[], totals: { pass: number; fail: number; tests: number; failedFiles: number }): Promise<string> {
   const list = Array.isArray(files) ? files : [files];
   const file = list.length === 1 ? list[0]! : `${list.length} files`;
+  const startedAt = performance.now();
   const run = Bun.spawn(["bun", "test", "--concurrent", ...bunArgs, ...list], { env: envFor(urlFor(database)), stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
   const exitCode = await run.exited;
+  fileMs.set(file, performance.now() - startedAt);
   const output = out + err;
   const count = (label: string) => Number(output.match(new RegExp(`^\\s*(\\d+) ${label}$`, "m"))?.[1] ?? 0);
   const pass = count("pass"), fail = count("fail");

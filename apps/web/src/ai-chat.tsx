@@ -419,7 +419,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
           if (message.role === "user") return <li key={message.id} data-role="user" className="flex justify-end">
             <div className="min-w-0 max-w-[85%] rounded-2xl bg-card px-4 py-3 text-16 text-foreground"><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{textOf(message)}</p>{message.parts.filter((part) => part.type === "data-skill").map((part, i) => { const data = (part as { data?: { name?: string } }).data; return <span key={i} className="mt-2 inline-flex rounded-md border border-border px-2 py-0.5 text-12">/{data?.name}</span>; })}</div>
           </li>;
-          const steps = message.parts.flatMap((part) => part.type.startsWith("tool-") && !proposalId(part as { output?: unknown }) && !isApplied(part as { type: string; output?: unknown }) ? [part.type.slice(5)] : []);
+          const steps = message.parts.flatMap((part) => part.type.startsWith("tool-") && part.type !== "tool-tool_search" && !proposalId(part as { output?: unknown }) && !isApplied(part as { type: string; output?: unknown }) ? [part.type.slice(5)] : []);
           const ids = message.parts.flatMap((part) => { const id = part.type.startsWith("tool-") ? proposalId(part as { output?: unknown }) : null; return id ? [id] : []; });
           const sources = sourcesOf(message);
           const applied = autopilotResults(message.parts as Array<{ type: string; input?: unknown; output?: unknown }>);

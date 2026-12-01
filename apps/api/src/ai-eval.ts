@@ -2,7 +2,7 @@ import { generateText, stepCountIs, type LanguageModel } from "ai";
 import { aiWriteActions, createActionList, createChatStore } from "@weft/actions";
 import type { Database } from "@weft/db";
 import { createMemberFactory, createUserFactory, createWorkspaceFactory } from "../../../packages/db/src/test-helpers";
-import { buildAiTools, systemPromptForMode } from "./ai";
+import { applyToolSearch, buildAiTools, systemPromptForMode, toolSearchAvailable } from "./ai";
 import type { ChatMode } from "@weft/actions";
 
 export const DEFAULT_PASS_THRESHOLD = 0.9;
@@ -145,7 +145,7 @@ async function judge(db: Database, seeded: { workspaceId: string; userId: string
 }
 
 /** Runs every case `runs` times against `model` with the live system prompt and tool set. */
-export async function runEval(db: Database, model: LanguageModel, options: { runs?: number; threshold?: number; cases?: EvalCase[]; modelName?: string } = {}): Promise<EvalReport> {
+export async function runEval(db: Database, model: LanguageModel, options: { runs?: number; threshold?: number; cases?: EvalCase[]; modelName?: string; toolSearchEnv?: Record<string, string | undefined> } = {}): Promise<EvalReport> {
   const { runs = 1, threshold = DEFAULT_PASS_THRESHOLD, cases = evalCases } = options;
   const seeded = await seed(db);
   const { workspaceId, userId } = seeded;
@@ -155,9 +155,11 @@ export async function runEval(db: Database, model: LanguageModel, options: { run
     for (let run = 1; run <= runs; run += 1) {
       const chat = (await store.upsertChat({ id: crypto.randomUUID(), workspaceId, userId, title: testCase.id }))!;
       const mode: ChatMode = testCase.mode ?? "build";
-      const tools = buildAiTools(db, { userId, workspaceId, chatId: chat.id, mode });
+      const plain = { tools: buildAiTools(db, { userId, workspaceId, chatId: chat.id, mode }), prompt: systemPromptForMode("en", mode) };
+      // The live route defers most tools behind provider tool search when the server's model supports it; the eval must see the same set.
+      const { tools, prompt: system } = options.toolSearchEnv && toolSearchAvailable(options.toolSearchEnv) ? applyToolSearch(plain.tools, plain.prompt, mode, options.toolSearchEnv) : plain;
       try {
-        const result = await generateText({ model, system: systemPromptForMode("en", mode), tools, stopWhen: stepCountIs(8), prompt: testCase.prompt });
+        const result = await generateText({ model, system, tools, stopWhen: stepCountIs(8), prompt: testCase.prompt });
         const calls = result.steps.flatMap((step) => step.toolCalls.map((call) => ({ toolName: call.toolName, input: call.input })));
         results.push({ id: testCase.id, kind: testCase.kind, run, tools: calls.map((call) => call.toolName), ...await judge(db, seeded, testCase, calls, result.text) });
       } catch (error) {

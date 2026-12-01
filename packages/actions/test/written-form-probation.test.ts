@@ -33,13 +33,15 @@ test("the evasive shapes really do slip past the suspect pre-scan", () => {
 const FAST_PROBATION_MS = 400;
 // An attacker that outruns probation waits on the single long lane for its whole budget, so the budgets are short too.
 const FAST = { probationMs: FAST_PROBATION_MS, timeoutBaseMs: 500, timeoutPerKbMs: 0, longDeadlineMs: 4_000 };
+// The real-time smokes keep the default 2 s probation; only the long-lane budget is cut (the base stays above probationMs, or probation would never arm, and above the 3.2 s hold limit, or a pool without probation would pass the maxHoldMs assertions), because no assertion waits on it.
+const SMOKE = { timeoutBaseMs: 3_600, timeoutPerKbMs: 0, longDeadlineMs: 4_000 };
 const holdLimit = (probationMs: number) => probationMs + 1_200;
 for (const [shape, text] of Object.entries(evasive)) {
   for (const [bystander, body] of Object.entries(bystanders)) {
     const smoke = shape === Object.keys(evasive)[0] && bystander === Object.keys(bystanders)[0];
     test.serial(`two accounts x 3 requests of "${shape}": a ${bystander} bystander is served within its own deadline${smoke ? " (real-time smoke)" : ""}`, async () => {
       const probationMs = smoke ? 2_000 : FAST_PROBATION_MS;
-      if (!smoke) pool.configureWrittenFormPool(FAST);
+      pool.configureWrittenFormPool(smoke ? SMOKE : FAST);
       pool.resetWrittenFormPoolHolds?.();
       const attackers = ["a", "b"].flatMap((user) => Array.from({ length: 3 }, () => request(`user:attacker-${user}`, text)));
       await Bun.sleep(150);
@@ -59,6 +61,7 @@ const live = (page: string, user: string, text: string) => settle(() => actions.
 const normalSave = "A live edit with a https://example.com link. ".repeat(300);
 
 test.serial("six slow live saves from six pages and users do not delay a normal live save (real-time smoke)", async () => {
+  pool.configureWrittenFormPool(SMOKE);
   pool.resetWrittenFormPoolHolds?.();
   const slow = Array.from({ length: 6 }, (_, index) => live(`page-slow-${index}`, `user-slow-${index}`, evasive["_a (190 KB)"]!));
   await Bun.sleep(150);

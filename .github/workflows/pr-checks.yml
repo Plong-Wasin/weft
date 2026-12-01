@@ -60,8 +60,11 @@ jobs:
           psql -h localhost -p 54329 -U weft -d weft -v ON_ERROR_STOP=1 -c "select pg_reload_conf()"
       - name: Test
         run: |
-          echo "runner cores: $(nproc)"
-          bun run test:isolated --workers="$(nproc)"
+          # One core stays free for the Postgres service on the same runner: with a worker per core the API tests miss their 5 s timeout.
+          cores="$(nproc)"
+          workers=$(( cores > 3 ? cores - 1 : 2 ))
+          echo "runner cores: $cores, workers: $workers"
+          bun run test:isolated --workers="$workers"
         env:
           DATABASE_URL: postgres://weft:weft@localhost:54329/weft
           WEFT_TIMING_SLACK: "3"

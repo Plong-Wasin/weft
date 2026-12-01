@@ -5,7 +5,18 @@ import { prepareRichText, richTextMarkdown } from "../src/rich-markdown";
 /** CI runners are slower and noisier than a workstation; the limits below guard against quadratic blow-ups, which run far past three times over. */
 const slack = Number(Bun.env.WEFT_TIMING_SLACK ?? 1);
 const codes = (source: string) => markdownToDocWithWarnings(source).warningDetails.map(({ code }) => code);
-const timed = <T>(run: () => T) => { const started = performance.now(); const value = run(); return { value, ms: performance.now() - started }; };
+/** The run is pure, so it is measured three times and judged by the fastest: a pause from a loaded machine (GC, another process) hits one run, a quadratic blow-up hits all three. */
+const timed = <T>(run: () => T) => {
+  let value!: T;
+  let best = Infinity;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const started = performance.now();
+    const result = run();
+    best = Math.min(best, performance.now() - started);
+    if (attempt === 0) value = result;
+  }
+  return { value, ms: best };
+};
 
 test("nested block markers on one line are refused before any parse, in time and without memory growth", () => {
   const inputs: Record<string, string> = {
@@ -114,7 +125,11 @@ test("text dense with [[references]] is refused at once with a plain message, an
 
 test("the guarded write refuses a [[reference]]-dense text at once, before it queues for a worker", async () => {
   const { prepareRichTextGuarded } = await import("../src");
-  const started = performance.now();
-  await expect(prepareRichTextGuarded(undefined, "[[ref]] ".repeat(12_000), "d", "m", {}, "verbatim")).rejects.toMatchObject({ status: 400, code: "input-too-complex" });
-  expect(performance.now() - started).toBeLessThan(100);
+  let best = Infinity;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const started = performance.now();
+    await expect(prepareRichTextGuarded(undefined, "[[ref]] ".repeat(12_000), "d", "m", {}, "verbatim")).rejects.toMatchObject({ status: 400, code: "input-too-complex" });
+    best = Math.min(best, performance.now() - started);
+  }
+  expect(best).toBeLessThan(100);
 });

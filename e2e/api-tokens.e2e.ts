@@ -155,9 +155,20 @@ try {
   // Presets: MCP is the default and fills the name and a 30-day expiry; CLI fills its own name; Custom keeps the typed values.
   await page.getByRole("button", { name: translate("tokens.add"), exact: true }).click();
   const dialog = page.getByRole("dialog");
+  // The shared Dialog: Tab stays inside, the page behind does not scroll, Escape closes, focus returns to the opener.
+  await dialog.waitFor();
+  check(await page.evaluate(() => getComputedStyle(document.body).overflow === "hidden" || getComputedStyle(document.documentElement).overflow === "hidden" || document.body.hasAttribute("data-base-ui-scroll-locked") || document.documentElement.hasAttribute("data-base-ui-scroll-locked")), "the page behind the token dialog still scrolls");
+  // One full Tab cycle, including the wrap from the last control to the first (Base UI focus guards), never reaches the page behind.
+  const trail: string[] = []; for (let i = 0; i < 9; i += 1) { await page.keyboard.press("Tab"); await page.waitForTimeout(80); trail.push(await page.evaluate(() => { const a = document.activeElement; return `${a?.tagName}${a?.getAttribute("data-base-ui-focus-guard") !== null ? "[guard:" + a?.getAttribute("data-type") + "]" : ""}${a?.closest("#root") ? "[ROOT]" : ""} ${(a?.textContent ?? "").slice(0, 12)}`; })); } check(!trail.some((entry) => entry.includes("[ROOT]")), "Tab left the token dialog");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  const back = await page.evaluate(() => document.activeElement?.textContent); check(back === translate("tokens.add"), `focus did not return to the opener after Escape: ${back}`);
+  await page.getByRole("button", { name: translate("tokens.add"), exact: true }).click();
+  await dialog.waitFor();
   const preset = dialog.getByLabel(translate("tokens.presetLabel"));
   const name = dialog.getByLabel(translate("tokens.name"));
-  const expiry = dialog.getByLabel(translate("tokens.customDate"));
+  const expiryButton = dialog.locator("[data-date-value]");
+  const expiry = { inputValue: async () => (await expiryButton.first().getAttribute("data-date-value")) ?? "" };
   check(await preset.inputValue() === "mcp", "default preset is not MCP");
   check(await name.inputValue() === "MCP", `MCP preset did not fill the name: ${await name.inputValue()}`);
   check(await expiry.inputValue() === thirtyDaysOut(), `default expiry is ${await expiry.inputValue()}, not 30 days out`);
@@ -167,7 +178,13 @@ try {
   await preset.selectOption("custom");
   check(await name.inputValue() === "CLI", "Custom preset cleared the typed name");
   await name.fill("Laptop");
-  await expiry.fill("2031-06-15");
+  // The expiry is the shared DatePicker: open its calendar, pick a later day, and the field shows it.
+  await dialog.getByRole("button", { name: new RegExp(`^${translate("tokens.customDate")}`) }).click();
+  const lastDay = page.locator("[data-date-picker] [data-date]:not([aria-disabled=true])").last();
+  await lastDay.waitFor();
+  const picked = await lastDay.getAttribute("data-date");
+  await lastDay.click();
+  check(await expiry.inputValue() === picked, `DatePicker did not set the expiry: ${await expiry.inputValue()} vs ${picked}`);
   await preset.selectOption("mcp");
   check(await name.inputValue() === "MCP" && await expiry.inputValue() === thirtyDaysOut(), "MCP preset did not refill name and expiry");
   await saveShot(page, { path: `${shots}/create-1440.png` });

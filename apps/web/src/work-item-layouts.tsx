@@ -36,8 +36,6 @@ const t = (key: string) => translate(key as MessageKey);
 const ghost = "flex items-center gap-1.5 border border-transparent bg-muted px-2.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground";
 const toolbarSecondarySm = cn(buttonVariants({ variant: "secondary", size: "sm" }), "bg-transparent text-foreground");
 const checkRow = "flex items-center gap-2 text-13";
-/** Left padding only: the shared select style keeps room on the right for its chevron. */
-const selectClass = "rounded-md border border-input bg-background py-1.5 pl-2 text-13 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11";
 const todayClass = "rounded-md border border-border bg-background px-2.5 py-1 text-13 font-medium text-foreground hover:bg-accent";
 
 /** Work items of one project in a layout (list or board) with display options and filters; every setting lives in the URL query string. */
@@ -737,7 +735,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
         <h2 className="min-w-36 text-center text-14 font-medium">{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(ganttAnchor)}</h2>
         <Button type="button" aria-label={t("layout.gantt.next")} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => shiftGanttAnchor(1)}><ChevronRight aria-hidden size={16} /></Button>
         <Button type="button" className={todayClass} onClick={() => setGanttAnchor(new Date())}>{t("layout.calendar.today")}</Button></div>
-      <label className="flex items-center gap-2 text-13 font-medium text-foreground">{t("layout.gantt.zoom")}<select aria-label={t("layout.gantt.zoom")} className={selectClass} value={ganttZoom} onChange={(event) => setGanttZoom(event.target.value as GanttZoom)}>{(["week", "month", "quarter"] as const).map((zoom) => <option key={zoom} value={zoom}>{t(`layout.gantt.${zoom}`)}</option>)}</select></label>
+      <label className="flex items-center gap-2 text-13 font-medium text-foreground">{t("layout.gantt.zoom")}<select aria-label={t("layout.gantt.zoom")} value={ganttZoom} onChange={(event) => setGanttZoom(event.target.value as GanttZoom)}>{(["week", "month", "quarter"] as const).map((zoom) => <option key={zoom} value={zoom}>{t(`layout.gantt.${zoom}`)}</option>)}</select></label>
     </header>
     <div className="mt-2 overflow-x-auto rounded-lg border border-border [--gantt-label:9rem] md:[--gantt-label:12rem] xl:[--gantt-label:20rem]"><div style={{ minWidth: `calc(var(--gantt-label) + ${Math.max(gantt.days.length * 18, 580)}px)` }}>
       <div className="grid grid-cols-[var(--gantt-label)_minmax(0,1fr)] border-b border-border bg-muted"><div className="px-3 py-2 text-13 font-medium text-muted-foreground">{t("layout.sheet.workItem")}</div><div className="grid" style={{ gridTemplateColumns: `repeat(${gantt.days.length}, minmax(0, 1fr))` }}>{gantt.days.map((date, index) => <div key={date} title={date} className="border-l border-border px-0.5 py-2 text-center text-12 tabular-nums text-muted-foreground">{index % (ganttZoom === "week" ? 1 : 7) === 0 ? Number(date.slice(-2)) : ""}</div>)}</div></div>
@@ -779,7 +777,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
   const isQueryOpen = filterQueryOpen || queryError !== null;
   const toggleQuery = () => setFilterQueryOpen(!filterQueryOpen);
   const toolbar = <div data-testid="work-items-toolbar" className={cn("work-items-toolbar @container/work-items-toolbar flex min-w-0 flex-wrap items-center gap-2 pointer-coarse:gap-y-3 [@media(max-height:480px)]:[&_span:not([data-slot=checkbox]):not([data-slot=checkbox]_*):not(:has([data-slot=checkbox]))]:sr-only", phoneToolbar && "phone-layout:flex-nowrap")}>
-    {phoneToolbar && <select aria-label={t("layout.switch")} className={cn(selectClass, "hidden min-h-11 w-auto flex-1 phone-layout:block")} value={params.layout} onChange={(event) => update({ layout: event.target.value as LayoutParams["layout"] })}>
+    {phoneToolbar && <select aria-label={t("layout.switch")} className="hidden w-auto flex-1 phone-layout:block" value={params.layout} onChange={(event) => update({ layout: event.target.value as LayoutParams["layout"] })}>
       {layouts.map((layout) => <option key={layout} value={layout}>{t(`layout.${layout}`)}</option>)}
     </select>}
     <div role="group" aria-label={t("layout.switch")} className={cn("flex min-w-0 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5", phoneToolbar && "phone-layout:hidden")}>
@@ -794,17 +792,17 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     <FilterQueryToggle className={phoneToolbar ? "phone-layout:hidden" : undefined} open={isQueryOpen} onToggle={toggleQuery} />
     <Popover label={t("layout.display")} className={cn(toolbarSecondarySm, phoneToolbar && "phone-layout:size-11 phone-layout:shrink-0 phone-layout:justify-center phone-layout:p-0")} panelRole="dialog" panelClassName="grid w-72 max-w-[calc(100vw-2rem)] max-h-[70dvh] gap-3 overflow-auto p-3" trigger={<><SlidersHorizontal aria-hidden size={14} /><span className={cn("max-sm:sr-only", phoneToolbar && "phone-layout:sr-only")}>{t("layout.display")}</span></>}>
       {() => <>
-        {!sheet && <label>{t("layout.group")}<select className={selectClass} value={board ? boardGroup : params.group} onChange={(event) => { const group = event.target.value as LayoutParams["group"]; update({ group, subGroup: params.subGroup === group ? "none" : params.subGroup }); }}>
+        {!sheet && <label>{t("layout.group")}<select value={board ? boardGroup : params.group} onChange={(event) => { const group = event.target.value as LayoutParams["group"]; update({ group, subGroup: params.subGroup === group ? "none" : params.subGroup }); }}>
           {(board ? groupings.filter((value) => value !== "none") : groupings).filter((value) => value !== "type" || typesEnabled).map((value) => <option key={value} value={value}>{t(`layout.group.${value}`)}</option>)}
         </select></label>}
-        {supportsSubGroup && <label>{t("layout.subGroup")}<select className={selectClass} value={subGroup} onChange={(event) => update({ subGroup: event.target.value as LayoutParams["subGroup"] })}>
+        {supportsSubGroup && <label>{t("layout.subGroup")}<select value={subGroup} onChange={(event) => update({ subGroup: event.target.value as LayoutParams["subGroup"] })}>
           {groupings.filter((value) => value === "none" || value !== grouping).filter((value) => value !== "type" || typesEnabled).map((value) => <option key={value} value={value}>{t(`layout.group.${value}`)}</option>)}
         </select></label>}
         {!board && <>
-          <label>{t("layout.sort")}<select className={selectClass} value={params.sort} onChange={(event) => update({ sort: event.target.value as LayoutParams["sort"] })}>
+          <label>{t("layout.sort")}<select value={params.sort} onChange={(event) => update({ sort: event.target.value as LayoutParams["sort"] })}>
             {sortFields.map((value) => <option key={value} value={value}>{t(`layout.sort.${value}`)}</option>)}
           </select></label>
-          <label>{t("layout.direction")}<select className={selectClass} value={params.dir} onChange={(event) => update({ dir: event.target.value as LayoutParams["dir"] })}>
+          <label>{t("layout.direction")}<select value={params.dir} onChange={(event) => update({ dir: event.target.value as LayoutParams["dir"] })}>
             {(["asc", "desc"] as const).map((value) => <option key={value} value={value}>{t(`layout.direction.${value}`)}</option>)}
           </select></label>
         </>}

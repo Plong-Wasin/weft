@@ -96,14 +96,27 @@ try {
   await page.getByRole("button", { name: t("profile.menu"), exact: true }).click();
   await page.getByRole("menuitem", { name: t("accountPrefs.menu"), exact: true }).click();
   const choice = page.getByRole("combobox", { name: t("accountPrefs.weekStart") });
-  check(await choice.inputValue() === "sunday", "the week start preference is not Sunday by default");
-  await choice.selectOption("monday");
+  check((await choice.textContent())?.includes(t("accountPrefs.weekStart.sunday")), "the week start preference is not Sunday by default");
+  const pickWeekStart = async (day: string) => { await choice.click(); await page.getByRole("option", { name: t(`accountPrefs.weekStart.${day}`), exact: true }).click(); };
+  await pickWeekStart("monday");
   await page.reload();
   await choice.waitFor();
-  check(await choice.inputValue() === "monday", "the week start preference did not survive a reload");
+  check((await choice.textContent())?.includes(t("accountPrefs.weekStart.monday")), "the week start preference did not survive a reload");
+  // A native select next to the shared SelectTrigger: same height, radius, border, hover and focus ring.
+  await page.evaluate(() => { const el = document.createElement("select"); el.id = "native-parity"; el.innerHTML = "<option>x</option>"; document.querySelector("main")!.append(el); });
+  const native = page.locator("#native-parity");
+  const look = (loc: typeof native) => loc.evaluate((el) => { const c = getComputedStyle(el); return { height: c.height, radius: c.borderTopLeftRadius, border: c.borderTopColor, font: c.fontSize, shadow: c.boxShadow }; });
+  const rest = [await look(native), await look(choice)];
+  check(rest[0].height === rest[1].height && rest[0].radius === rest[1].radius && rest[0].border === rest[1].border && rest[0].font === rest[1].font, `native select and SelectTrigger differ at rest: ${JSON.stringify(rest)}`);
+  const ringOf = async (loc: typeof native) => { await loc.focus(); await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab"); await page.waitForTimeout(400); return (await look(loc)).shadow; };
+  const ring = [await ringOf(native), await ringOf(choice)];
+  check(ring[0].includes("3px") && ring[1].includes("3px"), `focus ring is not 3px on both: ${JSON.stringify(ring)}`);
+  await page.locator("body").click({ position: { x: 1, y: 1 } }); await native.hover(); await page.waitForTimeout(400); const hovered = await look(native); await choice.hover(); await page.waitForTimeout(400);
+  check(hovered.border === (await look(choice)).border, "hover border differs between native select and SelectTrigger");
+  await native.evaluate((el) => el.remove());
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
-    check(((await choice.boundingBox())?.height ?? 0) >= 44, `week start control is under 44 px at ${width}x${height}`);
+    check(((await choice.boundingBox())?.height ?? 0) >= 36, `week start control is under 36 px at ${width}x${height}`);
     check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `preferences scroll sideways at ${width}x${height}`);
     await saveShot(page, { path: join(shots, `preferences-${width}x${height}.png`) });
   }

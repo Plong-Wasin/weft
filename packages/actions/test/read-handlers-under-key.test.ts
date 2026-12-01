@@ -30,12 +30,11 @@ async function setup(transaction: Database) {
 
 test.serial("list_comments returns a 100-comment thread whose bodies all need a worker to every session and API-token caller", async () => {
   await withRollback(db, async (transaction) => {
-    const { owner, item, guest } = await setup(transaction);
+    const { workspace, owner, project, item, guest } = await setup(transaction);
     const actionsOf = createCommentActions(transaction);
-    for (let index = 0; index < 100; index++) {
-      const comment = await actionsOf.createComment.handler({ userId: owner.id }, { workItemId: item.id, body: paragraph(`row ${index}`) });
-      await transaction.update(comments).set({ bodyMarkdown: bodyOf(index), bodyText: `row ${index}` }).where(eq(comments.id, comment.id));
-    }
+    // Rows go in directly: only the reads are under test, and the createComment handler's own behaviour is covered elsewhere.
+    const base = Date.now() - 1_000_000;
+    await transaction.insert(comments).values(Array.from({ length: 100 }, (_, index) => ({ workspaceId: workspace.id, projectId: project.id, workItemId: item.id, authorId: owner.id, body: paragraph(`row ${index}`), bodyMarkdown: bodyOf(index), bodyText: `row ${index}`, createdAt: new Date(base + index * 1_000) })));
     for (const [who, token, role] of callers) {
       const reader = role === "guest" ? guest : owner;
       const listed = await underKey(token, () => actionsOf.listComments.handler({ userId: reader.id }, { workItemId: item.id })) as Array<{ markdown: string }>;
@@ -50,12 +49,10 @@ test.serial("list_wiki_page_comments returns 30 comments with replies to every s
     const { workspace, owner, guest } = await setup(transaction);
     const wiki = createWikiActions(transaction);
     const page = await wiki.createWikiPage.handler({ userId: owner.id }, { workspaceId: workspace.id, title: "Thread page", content: paragraph("page") });
-    for (let index = 0; index < 30; index++) {
-      const comment = await wiki.createWikiPageComment.handler({ userId: owner.id }, { pageId: page.id, anchor: `a${index}`, body: paragraph(`c${index}`) }) as { id: string };
-      await transaction.update(comments).set({ bodyMarkdown: bodyOf(index), bodyText: `c${index}` }).where(eq(comments.id, comment.id));
-      const reply = await wiki.replyWikiPageComment.handler({ userId: owner.id }, { commentId: comment.id, body: paragraph(`r${index}`) }) as { id: string };
-      await transaction.update(comments).set({ bodyMarkdown: bodyOf(index + 1), bodyText: `r${index}` }).where(eq(comments.id, reply.id));
-    }
+    // Rows go in directly: only the reads are under test, and the wiki comment handlers' own behaviour is covered elsewhere.
+    const wikiRow = { workspaceId: workspace.id, projectId: page.projectId ?? null, workItemId: null, wikiPageId: page.id, authorId: owner.id };
+    const parents = await transaction.insert(comments).values(Array.from({ length: 30 }, (_, index) => ({ ...wikiRow, anchor: `a${index}`, body: paragraph(`c${index}`), bodyMarkdown: bodyOf(index), bodyText: `c${index}` }))).returning({ id: comments.id });
+    await transaction.insert(comments).values(parents.map((parent, index) => ({ ...wikiRow, parentId: parent.id, body: paragraph(`r${index}`), bodyMarkdown: bodyOf(index + 1), bodyText: `r${index}` })));
     for (const [who, token, role] of callers) {
       const reader = role === "guest" ? guest : owner;
       const listed = await underKey(token, () => wiki.listWikiPageComments.handler({ userId: reader.id }, { pageId: page.id })) as Array<{ bodyMarkdown: string; replies: Array<{ bodyMarkdown: string }> }>;
@@ -72,10 +69,9 @@ test.serial("version reads return every page to owners and guests retain their c
     const { owner, item, guest } = await setup(transaction);
     const actionsOf = createCommentActions(transaction);
     const comment = await actionsOf.createComment.handler({ userId: owner.id }, { workItemId: item.id, body: paragraph("x") });
-    for (let index = 0; index < 100; index++) {
-      await transaction.insert(commentVersions).values({ commentId: comment.id, body: paragraph("v"), bodyMarkdown: bodyOf(index), bodyText: `v${index}`, createdAt: new Date(Date.now() - index * 1_000), writtenAt: new Date() });
-      await transaction.insert(workItemDescriptionVersions).values({ workItemId: item.id, contentMarkdown: bodyOf(index), contentText: `d${index}`, createdBy: owner.id, createdAt: new Date(Date.now() - index * 1_000) });
-    }
+    const now = Date.now();
+    await transaction.insert(commentVersions).values(Array.from({ length: 100 }, (_, index) => ({ commentId: comment.id, body: paragraph("v"), bodyMarkdown: bodyOf(index), bodyText: `v${index}`, createdAt: new Date(now - index * 1_000), writtenAt: new Date() })));
+    await transaction.insert(workItemDescriptionVersions).values(Array.from({ length: 100 }, (_, index) => ({ workItemId: item.id, contentMarkdown: bodyOf(index), contentText: `d${index}`, createdBy: owner.id, createdAt: new Date(now - index * 1_000) })));
     const items = createWorkItemActions(transaction);
     const pageThrough = async (read: (after?: string) => Promise<Array<{ id: string }>>) => {
       const seen: string[] = [];
@@ -100,7 +96,11 @@ test.serial("get_work_item, get_wiki_page and work item lists return rows whose 
     const items = createWorkItemActions(transaction);
     const wiki = createWikiActions(transaction);
     const ids: string[] = [item.id];
-    for (let index = 0; index < 40; index++) ids.push((await items.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: `Item ${index}` })).id);
+    // Rows go in directly (sequences KEY-2..KEY-41): only the reads are under test.
+    const [first] = await transaction.select().from(workItems).where(eq(workItems.id, item.id));
+    const { id: _id, ...template } = first!;
+    const inserted = await transaction.insert(workItems).values(Array.from({ length: 40 }, (_, index) => ({ ...template, sequence: first!.sequence + index + 1, title: `Item ${index}`, sortOrder: first!.sortOrder + index + 1 }))).returning({ id: workItems.id });
+    ids.push(...inserted.map((row) => row.id));
     for (const [index, id] of ids.entries()) await transaction.update(workItems).set({ descriptionMarkdown: bodyOf(index), descriptionText: `d${index}` }).where(eq(workItems.id, id));
     const page = await wiki.createWikiPage.handler({ userId: owner.id }, { workspaceId: workspace.id, title: "Stored page", content: paragraph("p") });
     await transaction.update(wikiPages).set({ ydocState: null, contentMarkdown: bodyOf(4), content: paragraph("stale") }).where(eq(wikiPages.id, page.id));

@@ -166,6 +166,9 @@ try {
   const back = await page.evaluate(() => document.activeElement?.textContent); check(back === translate("tokens.add"), `focus did not return to the opener after Escape: ${back}`);
   await page.getByRole("button", { name: translate("tokens.add"), exact: true }).click();
   await dialog.waitFor();
+  // One way to back out in the form (the footer's Cancel) and an icon-only Close in the header: "Cancel" twice read as two different actions.
+  check(await dialog.getByRole("button", { name: translate("settings.cancel"), exact: true }).count() === 1, "the token form must have exactly one Cancel button");
+  check(await dialog.getByRole("button", { name: translate("tokens.close"), exact: true }).count() === 1, "the token dialog must have one icon Close button in its header");
   const preset = dialog.getByLabel(translate("tokens.presetLabel"));
   const name = dialog.getByLabel(translate("tokens.name"));
   const expiryButton = dialog.locator("[data-date-value]");
@@ -198,6 +201,10 @@ try {
   await dialog.getByRole("button", { name: translate("tokens.create"), exact: true }).click();
   const secretInput = dialog.getByLabel(translate("tokens.secret"));
   await secretInput.waitFor();
+  // The token already exists, so nothing is being cancelled: the way out is Done, and the header Close stays.
+  check(await dialog.getByRole("button", { name: translate("settings.cancel"), exact: true }).count() === 0, "after creation the dialog must not offer Cancel");
+  check(await dialog.getByRole("button", { name: translate("tokens.done"), exact: true }).count() === 1, "after creation the dialog must offer one Done button");
+  check(await dialog.getByRole("button", { name: translate("tokens.close"), exact: true }).count() === 1, "after creation the header Close stays");
   const secret = await secretInput.inputValue();
   check(secret.length > 0, "no token shown after create");
   await dialog.getByText(translate("tokens.secretWarning")).waitFor();
@@ -214,13 +221,13 @@ try {
   console.log("api-tokens ok: token shown once with copy button and warning");
 
   // Closing the dialog hides the token for good: it is not in the dialog again, nor on the page.
-  await dialog.getByRole("button", { name: translate("settings.cancel"), exact: true }).last().click();
+  await dialog.getByRole("button", { name: translate("tokens.done"), exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   check(await page.getByText(secret).count() === 0, "token text is still on the page after closing");
   await page.getByRole("button", { name: translate("tokens.add"), exact: true }).click();
   check(await dialog.getByLabel(translate("tokens.secret")).count() === 0, "token shown again after reopening");
   check(await dialog.getByLabel(translate("tokens.name")).inputValue() === "MCP", "reopened form kept old values");
-  await dialog.getByRole("button", { name: translate("settings.cancel"), exact: true }).first().click();
+  await dialog.getByRole("button", { name: translate("settings.cancel"), exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   console.log("api-tokens ok: token not shown again after closing");
 

@@ -270,6 +270,9 @@ export function WorkItemDetail({ displayId, mode, onClose, onChanged, onLoaded, 
     if (draft && next && next !== draft.saved) void action("update_work_item", { workItemId: draft.id, title: next });
   }, [displayId]);
 
+  // Opened by code, not by a Base UI trigger: remember the control that asked, so focus returns to it on close.
+  const versionsOpener = React.useRef<HTMLElement | null>(null);
+
   // While the item loads, the column shows its shape (title and description blocks) instead of going blank.
   if (item === undefined) return <section aria-busy="true" aria-label={t("workItems.loading")} className="grid content-start gap-6 p-4 sm:p-6" data-testid="work-item-skeleton">
     <div className="grid gap-3"><div className="h-3 w-16 rounded bg-muted motion-safe:animate-pulse" /><div className="h-7 w-2/3 rounded-md bg-muted motion-safe:animate-pulse" /></div>
@@ -384,8 +387,6 @@ export function WorkItemDetail({ displayId, mode, onClose, onChanged, onLoaded, 
     const amount = unit === "second" ? seconds : unit === "minute" ? Math.round(seconds / 60) : unit === "hour" ? Math.round(seconds / 3600) : Math.round(seconds / 86400);
     return new Intl.RelativeTimeFormat(locale === "th" ? "th-TH" : "en-US", { numeric: "auto" }).format(amount, unit);
   };
-  // Opened by code, not by a Base UI trigger: remember the control that asked, so focus returns to it on close.
-  const versionsOpener = React.useRef<HTMLElement | null>(null);
   const openVersions = async () => {
     if (!versionsOpen) versionsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await flush();

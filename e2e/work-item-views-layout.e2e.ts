@@ -151,7 +151,8 @@ try {
     const visible = await phone.getByTestId("gantt-row-VIE-1").evaluate((row) => {
       const scroller = row.closest(".overflow-x-auto")!.getBoundingClientRect();
       const timeline = row.lastElementChild!.getBoundingClientRect();
-      return Math.round(scroller.right - timeline.left);
+      // The timeline scrolls under the sticky title column, so measure from where the title column ends.
+      return Math.round(scroller.right - Math.max(timeline.left, row.firstElementChild!.getBoundingClientRect().right));
     });
     check(visible >= 160, `only ${visible}px of the timeline is on screen`);
   });

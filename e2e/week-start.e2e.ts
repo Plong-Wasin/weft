@@ -57,8 +57,9 @@ try {
     await page.goto(`${web}/${name}/projects/WKS/issues?layout=gantt`);
     const gantt = page.getByTestId("gantt-layout");
     await gantt.getByRole("combobox", { name: t("layout.gantt.zoom") }).selectOption("week");
-    const start = await gantt.getAttribute("data-gantt-start");
-    check(start === (monday ? "2026-11-16" : "2026-11-15"), `${day}: Gantt week zoom starts on ${start}`);
+    // The header marks the first day of each week; every mark falls on the chosen week start (0 is Sunday, 1 is Monday).
+    const weekdays = await gantt.locator("[data-gantt-week-start]").evaluateAll((cells) => [...new Set(cells.map((cell) => new Date(`${cell.getAttribute("data-gantt-date")}T12:00:00`).getDay()))]);
+    check(weekdays.length === 1 && weekdays[0] === (monday ? 1 : 0), `${day}: Gantt week marks fall on weekdays ${weekdays.join(",")}`);
 
     await page.goto(`${web}/${name}/browse/WKS-1`);
     await page.getByRole("complementary", { name: t("workItems.properties") }).getByRole("button", { name: new RegExp(`^${t("workItems.dueDate")}:`) }).click();

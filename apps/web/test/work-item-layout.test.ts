@@ -110,28 +110,69 @@ test("calendar placement fills a Sunday-first month grid and keeps undated work 
   expect(placement.undated.map((item) => item.id)).toEqual(["undated"]);
 });
 
-test("Gantt placement maps inclusive dates to zoom columns and keeps undated work items aside", async () => {
-  const { ganttPlacement } = await import("../src/work-item-layout");
+test("Gantt placement keeps bars whole across month borders and moves only px per day with zoom", async () => {
+  const { ganttPlacement, ganttPxPerDay } = await import("../src/work-item-layout");
   const items = [
     { id: "span", startDate: "2026-11-02", dueDate: "2026-11-04" },
+    { id: "crossing", startDate: "2026-11-28", dueDate: "2026-12-03" },
     { id: "one-day", startDate: null, dueDate: "2026-11-05" },
     { id: "start-only", startDate: "2026-11-06", dueDate: null },
     { id: "undated", startDate: null, dueDate: null },
   ];
-  const placement = ganttPlacement(items, new Date(2026, 10, 4), "week", new Date(2026, 10, 4));
-  expect(placement.start).toBe("2026-10-25");
-  expect(placement.days).toHaveLength(14);
-  expect(placement.bars.map(({ item, left, width }) => [item.id, left, width])).toEqual([
-    ["span", 8, 3], ["one-day", 11, 1], ["start-only", 12, 1],
+  const today = new Date(2026, 10, 4);
+  const month = ganttPlacement(items, today, "month", today);
+  const at = (date: string) => month.days.indexOf(date);
+  expect(month.bars.map(({ item, left, width }) => [item.id, left - at("2026-11-01"), width])).toEqual([
+    ["span", 1, 3], ["crossing", 27, 6], ["one-day", 4, 1], ["start-only", 5, 1],
   ]);
-  expect(placement.today).toBe(10);
-  expect(placement.undated.map((item) => item.id)).toEqual(["undated"]);
-  // The today marker follows the real today, not the date the timeline is anchored on.
-  const december = ganttPlacement(items, new Date(2026, 11, 1), "month", new Date(2026, 10, 4));
-  expect(december.start).toBe("2026-12-01");
-  expect(december.today).toBeLessThan(0);
-  expect(ganttPlacement(items, new Date(2026, 10, 4), "month").days).toHaveLength(30);
-  expect(ganttPlacement(items, new Date(2026, 10, 4), "quarter").days).toHaveLength(92);
+  expect(month.bars.every((bar) => !bar.clippedStart && !bar.clippedEnd)).toBe(true);
+  expect(month.undated.map((item) => item.id)).toEqual(["undated"]);
+  // The axis reaches two years either side of the anchor.
+  expect(month.days).toContain("2024-11-04");
+  expect(month.days).toContain("2028-11-04");
+  expect(month.days[0]).toBe("2024-10-01");
+  expect(month.start).toBe("2024-10-01");
+  expect(new Set(month.days).size).toBe(month.days.length);
+  // Zoom changes px per day and nothing else.
+  for (const zoom of ["week", "quarter"] as const) {
+    const other = ganttPlacement(items, today, zoom, today);
+    expect(other.pxPerDay).toBe(ganttPxPerDay[zoom]);
+    expect(other.days).toEqual(month.days);
+    expect(other.bars.map(({ item, left, width }) => [item.id, left, width])).toEqual(month.bars.map(({ item, left, width }) => [item.id, left, width]));
+  }
+  expect(ganttPxPerDay.week).toBeGreaterThan(ganttPxPerDay.month);
+  expect(ganttPxPerDay.month).toBeGreaterThan(ganttPxPerDay.quarter);
+});
+
+test("Gantt placement finds today by its real date, groups days into months and cuts a bar only at the axis end", async () => {
+  const { ganttPlacement } = await import("../src/work-item-layout");
+  const anchor = new Date(2026, 11, 1);
+  const placement = ganttPlacement([], anchor, "month", new Date(2026, 10, 4));
+  expect(placement.days[placement.today]).toBe("2026-11-04");
+  expect(placement.months[0]).toMatchObject({ year: 2024, month: 10, from: 0, days: 30 });
+  expect(placement.months.reduce((sum, entry) => sum + entry.days, 0)).toBe(placement.days.length);
+  const november = placement.months.find((entry) => entry.year === 2026 && entry.month === 10)!;
+  expect(placement.days[november.from]).toBe("2026-11-01");
+  expect(november.days).toBe(30);
+  expect(ganttPlacement([], anchor, "month", new Date(2030, 0, 1)).today).toBeGreaterThanOrEqual(placement.days.length);
+  const edge = ganttPlacement([{ startDate: "2020-01-01", dueDate: "2021-01-05" }, { startDate: "2028-12-30", dueDate: "2031-01-01" }, { startDate: "2019-01-01", dueDate: "2019-02-01" }], anchor, "month", anchor, "sunday", 2);
+  // A two-month buffer around December 2026 runs from 1 October 2026 to 28 February 2027; items wholly outside it are left out.
+  expect(edge.days).toHaveLength(151);
+  expect(edge.bars).toHaveLength(0);
+});
+
+test("Gantt placement marks a bar that leaves the axis and starts weeks on the chosen day", async () => {
+  const { ganttPlacement } = await import("../src/work-item-layout");
+  const anchor = new Date(2026, 10, 4);
+  const items = [{ startDate: "2020-01-01", dueDate: "2026-11-02" }, { startDate: "2026-11-02", dueDate: "2040-01-01" }];
+  const placement = ganttPlacement(items, anchor, "quarter", anchor);
+  expect(placement.bars.map((bar) => [bar.clippedStart, bar.clippedEnd])).toEqual([[true, false], [false, true]]);
+  expect(placement.bars[0]!.left).toBe(0);
+  expect(placement.bars[1]!.left + placement.bars[1]!.width).toBe(placement.days.length);
+  const weekdays = (weekStart: "sunday" | "monday") => ganttPlacement([], anchor, "quarter", anchor, weekStart).weekStarts.map((index) => new Date(`${placement.days[index]}T12:00:00`).getDay());
+  expect(new Set(weekdays("sunday"))).toEqual(new Set([0]));
+  expect(new Set(weekdays("monday"))).toEqual(new Set([1]));
+  expect(ganttPlacement([], anchor, "quarter", anchor, "monday").weekStarts[0]).toBeLessThan(7);
 });
 
 test("effectiveSubGroup drops a Sub-group that repeats the Group-by in use", async () => {

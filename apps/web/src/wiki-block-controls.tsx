@@ -361,8 +361,15 @@ export function WikiBlockControls({ editor, editable }: { editor: Editor | null;
         onClick={() => { if (didDrag.current) { didDrag.current = false; return; } setMenu(menu?.pos === current.pos ? null : current); }}>
         <GripVertical aria-hidden size={16} />
       </Button>
-      {menu?.pos === current.pos && <div role="menu" data-testid="wiki-block-menu" aria-label={translate("wiki.blockMenu")} className="absolute left-6 top-0 grid min-w-36 gap-0.5 rounded-md border border-border bg-card p-1 shadow-lg"
-        onKeyDown={(event) => { if (event.key === "Escape") { setMenu(null); root.current?.querySelector<HTMLElement>('[data-testid="wiki-block-handle"]')?.focus(); } }}>
+      {menu?.pos === current.pos && <div role="menu" data-testid="wiki-block-menu" aria-label={translate("wiki.blockMenu")} className="absolute left-6 top-0 grid min-w-36 gap-0.5 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") { setMenu(null); root.current?.querySelector<HTMLElement>('[data-testid="wiki-block-handle"]')?.focus(); return; }
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+          const at = rows.indexOf(document.activeElement as HTMLElement);
+          rows[(at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length]?.focus();
+        }}>
         {above && <Button type="button" role="menuitem" className="flex items-center gap-2 px-2 text-left hover:bg-accent" onClick={() => moveFromMenu(menu, "up")}>
           <ArrowUp aria-hidden size={14} />{translate("wiki.blockMoveUp")}</Button>}
         {below && <Button type="button" role="menuitem" className="flex items-center gap-2 px-2 text-left hover:bg-accent" onClick={() => moveFromMenu(menu, "down")}>

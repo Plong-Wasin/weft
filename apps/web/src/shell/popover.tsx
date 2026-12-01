@@ -2,7 +2,7 @@ import { Button } from "@/ui/button";
 import React from "react";
 import { Check, type LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, menuRowClass } from "../ui/dropdown-menu";
 import { Popover as PopoverPrimitive, PopoverContent, PopoverTrigger } from "../ui/popover";
 
 type Rect = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
@@ -47,7 +47,7 @@ export function Popover({ label, panelLabel = label, trigger, align = "left", cl
       window.removeEventListener("resize", closeWhenAnchorIsHidden);
     };
   }, [open, panelRole]);
-  const triggerClass = cn("flex items-center gap-1.5 rounded-md bg-transparent p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background pointer-coarse:min-h-11 pointer-coarse:min-w-11", className, "pointer-coarse:min-h-11 pointer-coarse:min-w-11");
+  const triggerClass = cn("flex items-center gap-1.5 rounded-md bg-transparent p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-11 pointer-coarse:min-w-11", className, "pointer-coarse:min-h-11 pointer-coarse:min-w-11");
   // A trigger that brings no surface of its own is a ghost button; one with a background keeps the bordered secondary.
   if (panelRole === "menu") return <DropdownMenu open={open} onOpenChange={(nextOpen) => { if (nextOpen && !open) onOpen?.(); setOpen(nextOpen); }}>
     <div ref={root} className="relative">
@@ -73,7 +73,8 @@ export function Popover({ label, panelLabel = label, trigger, align = "left", cl
   </PopoverPrimitive>;
 }
 
-export const menuItemClass = "transition-colors flex h-auto min-h-9 w-full hover:bg-accent items-center gap-2 px-2.5 py-1.5 text-left text-sm text-popover-foreground outline-none focus:bg-accent focus:text-accent-foreground data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground pointer-coarse:min-h-11";
+// The shared menu row (ui/dropdown-menu) laid over `Button`: the overrides drop its secondary border, fill and shadow so a link, a button and a DropdownMenuItem in one menu look identical.
+export const menuItemClass = cn(menuRowClass, "h-auto min-h-9 justify-start bg-transparent font-normal text-popover-foreground shadow-none");
 
 /**
  * A menu row with a leading icon. A `menuitemcheckbox` row carries `aria-checked` and a check mark while it is on.
@@ -84,7 +85,7 @@ export function MenuItem({ icon: Icon, role = "menuitem", checked, hint, danger 
 }) {
   const hintId = React.useId();
   const isSwitch = role === "menuitemcheckbox";
-  const rowClass = cn(menuItemClass, "cursor-default outline-none select-none focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50", isSwitch && "!justify-between", danger && "text-destructive focus:text-destructive", className);
+  const rowClass = cn(menuItemClass, isSwitch && "!justify-between", danger && "text-destructive focus:text-destructive", className);
   if (isSwitch) return <Button type="button" role={role} aria-checked={Boolean(checked)} title={hint} aria-describedby={hint ? hintId : undefined} className={rowClass} {...props}>
     <span className="flex min-w-0 items-center gap-2"><Icon aria-hidden size={16} className={`shrink-0 ${danger ? "" : "text-muted-foreground"}`} />{children}</span>
     <Check aria-hidden size={14} className={`shrink-0 ${checked ? "text-current" : "invisible"}`} />

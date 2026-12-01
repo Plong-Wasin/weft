@@ -6,8 +6,10 @@
 // waiting on the database. The schema is migrated once into a template database and each worker gets a copy of it (`create database ... template`),
 // so workers never see each other's rows. Workers take test files from one queue, largest file first, and run each file as its own `bun test`
 // process, so a slow file never leaves the other workers idle. Any file or filter argument runs one process on one database instead.
+// Two costs are kept off the critical path: files that never touch the database run together in one process on one shared copy (they would
+// otherwise each pay for a database copy, its drop and a process start), and a file's database is dropped in the background while the worker moves on.
 import { randomBytes } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { basename } from "node:path";
 import { SQL } from "bun";
@@ -44,6 +46,12 @@ const slow = /written-form-(fair-queue|probation|pool-fairness|fuzz|worker)|migr
 /** The files that take longest in the default run (measured 2026-11-16, 20-40 s each): they start first, so the run never ends on one of them. */
 const startFirst = /rate-limits|stored-read-cap|round7-reads|read-handlers-under-key|apps\/live\/test\/server/;
 
+/** Source that reaches the database, opens a server or a child process, or changes process-wide state (env, globals, clock, module mocks) that a neighbour file in the same process could see. */
+const touchesDatabase = /createDatabase|createApp|@weft\/db|DATABASE_URL|test-helpers|withRollback|withTestDatabase/;
+const touchesProcessState = /(process|Bun)\.env\.\w+\s*=[^=]|delete\s+(process|Bun)\.env|\bmock\.module\b|setSystemTime|useFakeTimers|process\.chdir|process\.exit|Object\.assign\(globalThis|globalThis\.\w+\s*=[^=]|Bun\.serve|\.listen\(|node:net|node:http|child_process|[sS]pawn\(|Bun\.\$|import\.meta\.dir.*readdir/;
+/** A file that touches neither: it can share one process and one database with the other such files. Judged from its own source only; a batch that fails is rerun file by file. */
+const isPure = (file: string): boolean => { const text = readFileSync(file, "utf8"); return !touchesDatabase.test(text) && !touchesProcessState.test(text); };
+
 /** Every test file bun would pick up: the slowest known first, then the rest largest first (big files tend to be slow). */
 async function testFiles(): Promise<string[]> {
   const glob = new Bun.Glob("**/*{.test,_test,.spec,_spec}.{js,jsx,ts,tsx,mjs,cjs}");
@@ -57,6 +65,8 @@ const admin = new SQL(base.toString());
 let fileCounter = 0;
 let copying: Promise<void> = Promise.resolve();
 const created: string[] = [];
+/** Drops that run while the worker moves to its next file; the run waits for them before the timing-sensitive lane and before it exits. */
+const dropping: Promise<void>[] = [];
 const create = async (sql: string, name: string) => { await admin.unsafe(sql); created.push(name); };
 let code = 1;
 try {
@@ -75,8 +85,10 @@ try {
     const count = Math.max(1, Number(workersFlag?.slice("--workers=".length)) || Math.min(8, Math.max(2, availableParallelism() - 4)));
     const all = (await testFiles()).filter((file) => withSlow || !slow.test(file));
     const total = all.length;
-    const queue = all.filter((file) => !timingSensitive.test(file) && !slow.test(file));
     const alone = all.filter((file) => timingSensitive.test(file) || slow.test(file));
+    const pooled = all.filter((file) => !timingSensitive.test(file) && !slow.test(file));
+    const pure = pooled.filter(isPure);
+    const queue = pooled.filter((file) => !pure.includes(file));
     console.log(`${count} workers, then the timing-sensitive files two at a time; ${total} files${withSlow ? " (slow ones included)" : ", slow ones left out: bun run test:slow"}, a database of its own for each file`);
     const totals = { pass: 0, fail: 0, tests: 0, failedFiles: 0 };
     const logDir = process.env.TMPDIR ?? "/tmp";
@@ -86,7 +98,22 @@ try {
       for (let file = next(); file; file = next()) log += await runFile(file, testArgs, totals);
       await Bun.write(`${logDir}/${prefix}_${lane}.log`, log);
     };
-    await Promise.all(Array.from({ length: count }, (_, index) => drain(`w${index}`, () => queue.shift())));
+    // The files that never touch the database run as one process on a database of their own, beside the pool. If that process fails, its files run again one by one on the pool's terms, so a failure names its file.
+    const runPure = async () => {
+      if (pure.length === 0) return;
+      const database = `${prefix}_pure`;
+      await create(`create database ${database} template ${template}`, database);
+      const batchTotals = { pass: 0, fail: 0, tests: 0, failedFiles: 0 };
+      const output = await runFileOn(database, pure, testArgs, batchTotals);
+      await Bun.write(`${logDir}/${prefix}_pure.log`, output);
+      if (batchTotals.fail === 0 && batchTotals.failedFiles === 0) { totals.pass += batchTotals.pass; totals.fail += batchTotals.fail; totals.tests += batchTotals.tests; return; }
+      console.log(`the batch of ${pure.length} database-free files failed; rerunning them one by one`);
+      const again = [...pure];
+      await drain("pure-again", () => again.shift());
+    };
+    await Promise.all([runPure(), ...Array.from({ length: count }, (_, index) => drain(`w${index}`, () => queue.shift()))]);
+    // A drop still running would load the machine under the timing-sensitive files.
+    await Promise.all(dropping);
     // The timing-sensitive files run once the pool is done and the machine is quiet, a few at a time: most of their time is waiting on purpose, not computing. With two workers or fewer (a two-core CI runner) they run one at a time, because two of them side by side use up the cores their deadlines count on.
     await Promise.all(Array.from({ length: Math.min(count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
     console.log(`${totals.pass} pass\n${totals.fail} fail\nRan ${totals.tests} tests across ${total} files in ${Math.round((Date.now() - started) / 1000)}s`);
@@ -95,7 +122,7 @@ try {
   }
 } finally {
   if (keep) console.log(`kept ${created.join(", ")}; use DATABASE_URL=${urlFor(created.at(-1) ?? "")}`);
-  else for (const name of created) await admin.unsafe(`drop database if exists ${name} with (force)`);
+  else { await Promise.all(dropping); for (const name of created) await admin.unsafe(`drop database if exists ${name} with (force)`); }
   await admin.close();
 }
 process.exit(code);
@@ -112,12 +139,14 @@ async function runFile(file: string, bunArgs: string[], totals: { pass: number; 
   try {
     return await runFileOn(database, file, bunArgs, totals);
   } finally {
-    if (!keep) { await admin.unsafe(`drop database if exists ${database} with (force)`); created.splice(created.indexOf(database), 1); }
+    if (!keep) dropping.push(admin.unsafe(`drop database if exists ${database} with (force)`).then(() => { created.splice(created.indexOf(database), 1); }, () => undefined));
   }
 }
 
-async function runFileOn(database: string, file: string, bunArgs: string[], totals: { pass: number; fail: number; tests: number; failedFiles: number }): Promise<string> {
-  const run = Bun.spawn(["bun", "test", "--concurrent", ...bunArgs, file], { env: envFor(urlFor(database)), stdout: "pipe", stderr: "pipe" });
+async function runFileOn(database: string, files: string | string[], bunArgs: string[], totals: { pass: number; fail: number; tests: number; failedFiles: number }): Promise<string> {
+  const list = Array.isArray(files) ? files : [files];
+  const file = list.length === 1 ? list[0]! : `${list.length} files`;
+  const run = Bun.spawn(["bun", "test", "--concurrent", ...bunArgs, ...list], { env: envFor(urlFor(database)), stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
   const exitCode = await run.exited;
   const output = out + err;

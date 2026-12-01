@@ -26,23 +26,22 @@ const settle = async (run: () => Promise<unknown>): Promise<Outcome> => {
 const request = (user: string, text: string) => pool.withWrittenFormKey(`user:${user}`, () => settle(() => actions.prepareRichTextGuarded(undefined, text, "body", "bodyMarkdown", {}, "verbatim")));
 const live = (user: string, text: string) => settle(() => actions.prepareRichTextGuarded(document(text), undefined, "content", "contentMarkdown", {}, "derived", {}, { inlineLimit: 0, lane: "live", page: `page-${user}`, user } as never));
 
+// One shape per lane (the lane's pool path does not depend on which evasive shape floods it) and one flood size: 12 accounts. The request lane has two workers, so only a flood of 12 shows a queue; the live lane has one,
+// and its flood of 12 is deeper than the old 6-account case, which the bystander's estimated cost (far below either shape's) never made differ.
+const floodShape = { live: "_a", request: "www15_" } as const;
 for (const lane of ["live", "request"] as const) {
-  for (const [shape, text] of Object.entries(shapes)) {
-    // The request lane has two workers, so only a flood of 12 accounts shows a queue; the live lane has one.
-    for (const accounts of lane === "live" ? [6, 12] : [12]) {
-      test.serial(`${accounts} fresh ${lane} accounts with "${shape}": a normal 40 KB ${lane} job is served at once, not behind them`, async () => {
-        pool.configureWrittenFormPool(QUICK);
-        const run = lane === "live" ? live : request;
-        const attackers = Array.from({ length: accounts }, (_, index) => run(`attacker-${lane}-${shape}-${index}`, text));
-        await Bun.sleep(100);
-        const served = await run(`bystander-${lane}-${shape}-${accounts}`, normal);
-        expect({ ok: served.ok, code: served.code }).toEqual({ ok: true, code: undefined });
-        // Behind the attackers it would wait about (accounts - workers) x 0.5 s; scheduled by arrival and cost it waits for the job that is running at most.
-        expect(served.seconds).toBeLessThan(1.5);
-        await Promise.all(attackers);
-      }, 120_000);
-    }
-  }
+  const shape = floodShape[lane], text = shapes[shape]!, accounts = 12;
+  test.serial(`${accounts} fresh ${lane} accounts with "${shape}": a normal 40 KB ${lane} job is served at once, not behind them`, async () => {
+    pool.configureWrittenFormPool(QUICK);
+    const run = lane === "live" ? live : request;
+    const attackers = Array.from({ length: accounts }, (_, index) => run(`attacker-${lane}-${shape}-${index}`, text));
+    await Bun.sleep(100);
+    const served = await run(`bystander-${lane}-${shape}-${accounts}`, normal);
+    expect({ ok: served.ok, code: served.code }).toEqual({ ok: true, code: undefined });
+    // Behind the attackers it would wait about (accounts - workers) x 0.5 s; scheduled by arrival and cost it waits for the job that is running at most.
+    expect(served.seconds).toBeLessThan(1.5);
+    await Promise.all(attackers);
+  }, 120_000);
 }
 
 test.serial("a caller whose job outran probation is demoted: its next job goes behind everyone and it may queue only one per lane for a while", async () => {
@@ -130,12 +129,12 @@ test.serial("a large legitimate document that outruns probation is served ahead 
 }, 120_000);
 
 test.serial("after its first timeout, a looping attacker holds the long lane for the base budget only, not the allowance for its size", async () => {
-  // 190 KB of "_a": the budget is 1 s + 40 ms per KB, about 8.6 s, for the first job; the demoted caller's next jobs get the 1 s base.
-  pool.configureWrittenFormPool({ probationMs: 300, timeoutBaseMs: 1_000, timeoutPerKbMs: 40, longDeadlineMs: 20_000 });
+  // 190 KB of "_a": the budget is 0.5 s + 20 ms per KB, about 4.3 s, for the first job; the demoted caller's next jobs get the 0.5 s base (the 8x ratio is the property).
+  pool.configureWrittenFormPool({ probationMs: 300, timeoutBaseMs: 500, timeoutPerKbMs: 20, longDeadlineMs: 20_000 });
   const first = await request("budget-attacker", shapes["_a"]!);
   expect(first.code).toBe("input-too-complex");
-  expect(first.seconds).toBeGreaterThan(5);
+  expect(first.seconds).toBeGreaterThan(2.5);
   const second = await request("budget-attacker", shapes["_a"]!);
   expect(second.code).toBe("input-too-complex");
-  expect(second.seconds).toBeLessThan(3.5);
+  expect(second.seconds).toBeLessThan(2);
 }, 120_000);

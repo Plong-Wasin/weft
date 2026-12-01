@@ -43,11 +43,13 @@ const envFor = (databaseUrl: string) => ({ ...Bun.env, DATABASE_URL: databaseUrl
 
 /** Files that time themselves against a deadline with the CPU (converter limits, backfill, the Daemon black box). They fail when other files load the machine, so they run after the queue, when the machine is quiet. */
 const timingSensitive = /written-form-(limits|round7)|migrate-schema-only|apps\/cli\/test\/daemon\.test|packages\/actions\/test\/(runtimes|comments|registry-permissions)\.test|apps\/api\/test\/(run-token-gate(-scope|-runtime)?|rate-limits|runtimes)\.test/;
-/** Timing-sensitive files that also take over four minutes of test time between them (the Written form fair queue, probation, pool fairness, fuzz and worker files, and the backfill). The default run leaves them out; `--slow` (`bun run test:slow`) adds them. Run it after changing the Written form converter or its queue, or the backfill. The PWA build test (a whole production `vite build`, about 20 s of CPU) is left out of the default run too: the PR checks run it in the typecheck job, which has the time. */
+/** Timing-sensitive files that also take over four minutes of test time between them (the Written form fair queue, probation, pool fairness, fuzz and worker files, and the backfill). The default run leaves them out; `--slow` (`bun run test:slow`) adds them; they run in the quiet lane, except `slowButPooled` below. Run it after changing the Written form converter or its queue, or the backfill. The PWA build test (a whole production `vite build`, about 20 s of CPU) is left out of the default run too: the PR checks run it in the typecheck job, which has the time. */
 const slow = /written-form-(fair-queue|probation|pool-fairness|fuzz|worker)|migration-backfill|apps\/web\/test\/pwa-build/;
+/** The slow files that have no deadline to miss and no database (the Written form fuzz: seeded CPU work, about 19 s): with `--slow` they run in the pool, from the start, instead of one after another in the quiet lane. Never in the database-free batch: it would serialize there. */
+const slowButPooled = /written-form-fuzz/;
 
 /** The files that take longest in the default run (measured 2026-11-16, 20-40 s each): they start first, so the run never ends on one of them. */
-const startFirst = /rate-limits|stored-read-cap|round7-reads|read-handlers-under-key|apps\/live\/test\/server/;
+const startFirst = /rate-limits|stored-read-cap|round7-reads|read-handlers-under-key|apps\/live\/test\/server|written-form-fuzz/;
 
 /** Source that reaches the database, opens a server or a child process, or changes process-wide state (env, globals, clock, module mocks) that a neighbour file in the same process could see. */
 const touchesDatabase = /createDatabase|createApp|@weft\/db|DATABASE_URL|test-helpers|withRollback|withTestDatabase/;
@@ -98,9 +100,9 @@ try {
     const count = Math.max(1, Number(workersFlag?.slice("--workers=".length)) || Math.min(8, Math.max(2, availableParallelism() - 4)));
     const all = (await testFiles()).filter((file) => withSlow || !slow.test(file));
     const total = all.length;
-    const alone = all.filter((file) => timingSensitive.test(file) || slow.test(file));
-    const pooled = all.filter((file) => !timingSensitive.test(file) && !slow.test(file));
-    const pure = pooled.filter(isPure);
+    const alone = all.filter((file) => timingSensitive.test(file) || (slow.test(file) && !slowButPooled.test(file)));
+    const pooled = all.filter((file) => !timingSensitive.test(file) && (!slow.test(file) || slowButPooled.test(file)));
+    const pure = pooled.filter((file) => !slowButPooled.test(file) && isPure(file));
     const rest = pooled.filter((file) => !pure.includes(file));
     // Files that share one process and one database (they pay for the database copy, its drop and the module imports once): about ten per job, jobs sized evenly, placed after the files that start first.
     const chunkable = rest.filter((file) => !startFirst.test(file) && isRollbackOnly(file));
@@ -144,7 +146,7 @@ try {
     const aloneStarted = Date.now();
     await Promise.all(Array.from({ length: Math.min(count > 6 && !withSlow ? 4 : count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
     if (timings) {
-      const poolWork = [...fileMs].filter(([name]) => !timingSensitive.test(name) && !slow.test(name)).reduce((sum, [, ms]) => sum + ms, 0);
+      const poolWork = [...fileMs].filter(([name]) => !timingSensitive.test(name) && (!slow.test(name) || slowButPooled.test(name))).reduce((sum, [, ms]) => sum + ms, 0);
       console.log(`pool work ${Math.round(poolWork / 1000)}s over ${count} workers = ${Math.round(poolWork / 1000 / count)}s if perfectly shared`);
       console.log(`pool ${poolSeconds}s, timing-sensitive lane ${Math.round((Date.now() - aloneStarted) / 1000)}s`);
       for (const [name, ms] of [...fileMs].sort((a, b) => b[1] - a[1]).slice(0, 30)) console.log(`${String(Math.round(ms)).padStart(7)} ms  ${name}`);

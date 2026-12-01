@@ -22,7 +22,8 @@ afterAll(async () => {
   await client.end();
 });
 
-async function seed(transaction: Database, bad = true) {
+// `corpus` adds the 400-line token corpus (converted three times: item, comment, page without state); only the tests that check the corpus itself pay for it.
+async function seed(transaction: Database, bad = true, corpus = false) {
   await transaction.execute(sql`delete from rich_text_backfill_state where key = 'written-form-v1'`);
   const workspace = await createWorkspaceFactory(transaction);
   const owner = await createMemberFactory(transaction, workspace.id, "Admin");
@@ -32,7 +33,7 @@ async function seed(transaction: Database, bad = true) {
   const item = await createWorkItemActions(transaction).createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Old document", description: linkDoc });
   const comment = await createCommentActions(transaction).createComment.handler({ userId: owner.id }, { workItemId: item.id, body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "old comment" }] }] } });
   const page = await createWikiActions(transaction).createWikiPage.handler({ userId: owner.id }, { workspaceId: workspace.id, title: "Old Yjs", contentMarkdown: `[[MIG-2|work-item:${target.id}]]` });
-  const legacyCorpus = ["see https://example.com now", "http://localhost:3000/a?b=c&d=e", "www.x.com", "a@b.c", "mailto:a@b.com", "1. x", "2023. was a year", "&lt;", "+", "[[x]]", "a[[0]]", "[[a|b]]", ...plainTextLines(400, 0xbac)];
+  const legacyCorpus = ["see https://example.com now", "http://localhost:3000/a?b=c&d=e", "www.x.com", "a@b.c", "mailto:a@b.com", "1. x", "2023. was a year", "&lt;", "+", "[[x]]", "a[[0]]", "[[a|b]]", ...(corpus ? plainTextLines(400, 0xbac) : [])];
   const legacyDoc = { type: "doc", content: [
     { type: "paragraph", attrs: { textAlign: "center" }, content: [{ type: "text", text: "old alignment" }] },
     { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { backgroundColor: "#ff0000", colwidth: [240] }, content: [{ type: "paragraph", content: [{ type: "text", text: "old cell" }] }] }] }] },
@@ -78,7 +79,7 @@ test("Written form backfill rejects all bad rows before writing any table", asyn
 
 test("Written form backfill converts legacy docs and Yjs, then builds stable Outlinks", async () => {
   await withRollback(db, async (transaction) => {
-    const { item, comment, page, noState, target, legacyDoc, owner } = await seed(transaction, false);
+    const { item, comment, page, noState, target, legacyDoc, owner } = await seed(transaction, false, true);
     const before = await transaction.select({ state: wikiPages.ydocState, content: wikiPages.content }).from(wikiPages).where(eq(wikiPages.id, page.id));
     const oldDescription = (await transaction.select({ description: workItems.description }).from(workItems).where(eq(workItems.id, item.id)))[0]?.description;
     const oldCommentBody = (await transaction.select({ body: comments.body }).from(comments).where(eq(comments.id, comment.id)))[0]?.body;
@@ -168,7 +169,7 @@ test("the backfill takes its ALTER TABLE locks as the very last statements of th
 
 test("the 400-line token corpus converts through the backfill with no refusal and the text intact", async () => {
   await withRollback(db, async (transaction) => {
-    const { item } = await seed(transaction, false);
+    const { item } = await seed(transaction, false, true);
     const report = await backfillRichText(transaction);
     expect(report.failures).toEqual([]);
     const [row] = await transaction.select({ markdown: workItems.descriptionMarkdown, text: workItems.descriptionText }).from(workItems).where(eq(workItems.id, item.id));

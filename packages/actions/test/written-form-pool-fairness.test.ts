@@ -30,11 +30,14 @@ const dense = (kb: number) => {
     { type: "text", text: `item ${index} ${line}`.slice(0, 40), marks: [{ type: "bold" }] }, { type: "text", text: line.repeat(3) }, { type: "text", text: "link", marks: [{ type: "link", attrs: { href: `https://example.test/${index}` } }] },
   ] })) };
 };
+// Hostile inputs here are only load for the bystander, so their suspect deadline is cut from 3 s to 1 s; "suspect input is refused within its short deadline" keeps the real 3 s.
+const HOSTILE_QUICK = { suspectDeadlineMs: 1_000 };
 const bystanderDeadlineSeconds = 4;
 // A bystander is served: never refused, never kept waiting past its own deadline. These fail when it is refused `busy` or delayed.
 const expectServed = (outcome: Outcome, seconds = bystanderDeadlineSeconds) => { expect({ ok: outcome.ok, code: outcome.code }).toEqual({ ok: true, code: undefined }); expect(outcome.seconds).toBeLessThan(seconds); };
 
 test.serial("20 keys x 1 hostile request each: a normal request that needs the worker is served within its deadline", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const attackers = Array.from({ length: 20 }, (_, index) => request(`user:attacker-${index}`, hostile));
   await Bun.sleep(100);
   expectServed(await request("user:bystander", quick));
@@ -42,6 +45,7 @@ test.serial("20 keys x 1 hostile request each: a normal request that needs the w
 }, 120_000);
 
 test.serial("2 keys x 5 hostile requests each: a normal request that needs the worker is served within its deadline", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const attackers = [0, 1].flatMap((key) => Array.from({ length: 5 }, () => request(`user:attacker-${key}`, hostile)));
   await Bun.sleep(100);
   expectServed(await request("user:bystander", quick));
@@ -62,7 +66,7 @@ test.serial("suspect input is refused within its short deadline, never after a l
 }, 60_000);
 
 test.serial("the queue is bounded: requests beyond it are refused at once as busy with a retry hint", async () => {
-  pool.configureWrittenFormPool?.({ queueLimit: 3 });
+  pool.configureWrittenFormPool?.({ ...HOSTILE_QUICK, queueLimit: 3 });
   const outcomes = await Promise.all(Array.from({ length: 12 }, (_, index) => request(`caller-${index}`, hostile)));
   const refused = outcomes.filter((outcome) => outcome.code === "busy");
   expect(refused.filter((outcome) => outcome.seconds < 1).length).toBeGreaterThanOrEqual(6);
@@ -70,6 +74,7 @@ test.serial("the queue is bounded: requests beyond it are refused at once as bus
 }, 120_000);
 
 test.serial("one caller has at most one request running and four waiting; another caller is not blocked by it", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const same = Array.from({ length: 10 }, () => request("greedy", hostile));
   await Bun.sleep(50);
   const other = await request("polite", quick);
@@ -83,6 +88,7 @@ const liveDocument = (text: string) => ({ type: "doc", content: [{ type: "paragr
 const live = (page: string, user: string, document: unknown) => settle(() => actions.prepareRichTextGuarded(document, undefined, "content", "contentMarkdown", {}, "derived", {}, { inlineLimit: 0, lane: "live", page, user } as never));
 
 test.serial("a live save completes while every request worker is busy and never gets a 429", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const attackers = Array.from({ length: 6 }, (_, index) => request(`user:attacker-${index}`, hostile));
   await Bun.sleep(100);
   const outcome = await live("page-1", "user-1", liveDocument("A live edit with a https://example.com link. ".repeat(300)));
@@ -92,6 +98,7 @@ test.serial("a live save completes while every request worker is busy and never 
 }, 120_000);
 
 test.serial("six pathological live saves do not stop a normal live save", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const pathological = liveDocument("[[".repeat(30_000));
   const attackers = Array.from({ length: 6 }, (_, index) => live(`page-bad-${index}`, `user-bad-${index}`, pathological));
   await Bun.sleep(100);
@@ -102,6 +109,7 @@ test.serial("six pathological live saves do not stop a normal live save", async 
 }, 120_000);
 
 test.serial("one user or one page cannot fill the live lane: the excess saves degrade at once", async () => {
+  pool.configureWrittenFormPool?.(HOSTILE_QUICK);
   const slow = liveDocument("[[".repeat(30_000));
   const sameUser = await Promise.all(Array.from({ length: 6 }, (_, index) => live(`page-u-${index}`, "user-flood", slow)));
   expect(sameUser.filter((outcome) => !outcome.ok && outcome.seconds < 1).length).toBeGreaterThanOrEqual(2);

@@ -24,6 +24,8 @@ const testArgs: string[] = args.filter((arg) => arg !== "--verbose" && arg !== "
 // An argument that is not a flag names a file or a test filter: that run stays in one process.
 // Twenty tests at once in each of eight processes starves the database and the CPU; four per file keeps the 5 s test timeout honest.
 if (!testArgs.some((arg) => arg.startsWith("--max-concurrency"))) testArgs.push("--max-concurrency=4");
+// Bun's own 5 s limit per test turned a busy machine (other sessions, a two-core runner) into failures of heavy API and Run tests that pass alone in about a second. Ten seconds leaves them room; a test that checks a deadline asserts its own clock, and a hung test still fails.
+if (!testArgs.some((arg) => arg.startsWith("--timeout"))) testArgs.push("--timeout=10000");
 const narrowed = testArgs.some((arg, index) => !arg.startsWith("-") && !(index > 0 && /^--(max-concurrency|timeout|rerun-each|bail)$/.test(testArgs[index - 1]!)));
 
 const base = new URL(Bun.env.DATABASE_URL ?? "postgres://weft:weft@localhost:54329/weft");
@@ -53,6 +55,12 @@ const touchesProcessState = /(process|Bun)\.env\.\w+\s*=[^=]|delete\s+(process|B
 /** A file that touches neither: it can share one process and one database with the other such files. Judged from its own source only; a batch that fails is rerun file by file. */
 const isPure = (file: string): boolean => { const text = readFileSync(file, "utf8"); return !touchesDatabase.test(text) && !touchesProcessState.test(text); };
 
+/** A file whose database work all runs inside `withRollback` and that opens no server: it leaves no committed rows, so several such files can share one database in one process. Writes through the bare client (`db.insert(...)`) commit, so those files stay alone. */
+const isRollbackOnly = (file: string): boolean => {
+  const text = readFileSync(file, "utf8");
+  return text.includes("withRollback") && !/createApp|createDatabase\(\{|\bdb\.(insert|update|delete|execute)\(|\.transaction\(/.test(text) && !touchesProcessState.test(text);
+};
+
 /** Every test file bun would pick up: the slowest known first, then the rest largest first (big files tend to be slow). */
 async function testFiles(): Promise<string[]> {
   const glob = new Bun.Glob("**/*{.test,_test,.spec,_spec}.{js,jsx,ts,tsx,mjs,cjs}");
@@ -68,6 +76,8 @@ let copying: Promise<void> = Promise.resolve();
 const created: string[] = [];
 /** Drops that run while the worker moves to its next file; the run waits for them before the timing-sensitive lane and before it exits. */
 const dropping: Promise<void>[] = [];
+/** A test file, or files that share one process and one database. */
+type Job = string | string[];
 /** Wall time of each test process, for `--timings`. */
 const fileMs = new Map<string, number>();
 const create = async (sql: string, name: string) => { await admin.unsafe(sql); created.push(name); };
@@ -91,14 +101,21 @@ try {
     const alone = all.filter((file) => timingSensitive.test(file) || slow.test(file));
     const pooled = all.filter((file) => !timingSensitive.test(file) && !slow.test(file));
     const pure = pooled.filter(isPure);
-    const queue = pooled.filter((file) => !pure.includes(file));
+    const rest = pooled.filter((file) => !pure.includes(file));
+    // Files that share one process and one database (they pay for the database copy, its drop and the module imports once): about ten per job, jobs sized evenly, placed after the files that start first.
+    const chunkable = rest.filter((file) => !startFirst.test(file) && isRollbackOnly(file));
+    const jobCount = Math.max(count, Math.ceil(chunkable.length / 10));
+    const chunks = Array.from({ length: jobCount }, () => ({ files: [] as string[], size: 0 }));
+    for (const file of chunkable) { const lightest = chunks.reduce((a, b) => (a.size <= b.size ? a : b)); lightest.files.push(file); lightest.size += statSync(file).size; }
+    const batched = new Set(chunkable);
+    const queue: Job[] = [...rest.filter((file) => startFirst.test(file)), ...chunks.filter((chunk) => chunk.files.length > 0).sort((a, b) => b.size - a.size).map((chunk) => chunk.files), ...rest.filter((file) => !startFirst.test(file) && !batched.has(file))];
     console.log(`${count} workers, then the timing-sensitive files two at a time; ${total} files${withSlow ? " (slow ones included)" : ", slow ones left out: bun run test:slow"}, a database of its own for each file`);
     const totals = { pass: 0, fail: 0, tests: 0, failedFiles: 0 };
     const logDir = process.env.TMPDIR ?? "/tmp";
     // One worker drains a list of files; the pool shares `queue`, the timing-sensitive lane has a list of its own and starts with the pool, so its slow files overlap the pool's end.
-    const drain = async (lane: string, next: () => string | undefined) => {
+    const drain = async (lane: string, next: () => Job | undefined) => {
       let log = "";
-      for (let file = next(); file; file = next()) log += await runFile(file, testArgs, totals);
+      for (let job = next(); job; job = next()) log += await runFile(job, testArgs, totals);
       await Bun.write(`${logDir}/${prefix}_${lane}.log`, log);
     };
     // The files that never touch the database run as one process on a database of their own, beside the pool. If that process fails, its files run again one by one on the pool's terms, so a failure names its file.
@@ -144,8 +161,9 @@ try {
 process.exit(code);
 
 /** Runs one test file on a worker's database and adds its counts to `totals`. Failing test names print at once; the file's full output is returned for the worker's log. */
-async function runFile(file: string, bunArgs: string[], totals: { pass: number; fail: number; tests: number; failedFiles: number }): Promise<string> {
-  // A database of its own per file: committed rows (queued jobs, say) can never leak from one file into the next, whatever order the queue gives.
+async function runFile(job: Job, bunArgs: string[], totals: { pass: number; fail: number; tests: number; failedFiles: number }): Promise<string> {
+  const files = Array.isArray(job) ? job : [job];
+  // A database of its own per job: committed rows (queued jobs, say) can never leak from one file into the next, whatever order the queue gives. A job of several files holds only files that leave no committed rows.
   // `create database ... template` refuses to run twice at once on one template, so the copies are made one at a time.
   const database = `${prefix}_f${fileCounter++}`;
   const copy = copying.then(() => admin.unsafe(`create database ${database} template ${prefix}_tpl`));
@@ -153,7 +171,15 @@ async function runFile(file: string, bunArgs: string[], totals: { pass: number; 
   await copy;
   created.push(database);
   try {
-    return await runFileOn(database, file, bunArgs, totals);
+    if (files.length === 1) return await runFileOn(database, files, bunArgs, totals);
+    const batch = { pass: 0, fail: 0, tests: 0, failedFiles: 0 };
+    const output = await runFileOn(database, files, bunArgs, batch);
+    if (batch.fail === 0 && batch.failedFiles === 0) { totals.pass += batch.pass; totals.fail += batch.fail; totals.tests += batch.tests; return output; }
+    // A failed batch is discarded and its files run one by one, so a failure names its file and a file that only failed beside a neighbour passes.
+    console.log(`a batch of ${files.length} files failed; rerunning them one by one`);
+    let log = output;
+    for (const file of files) log += await runFile(file, bunArgs, totals);
+    return log;
   } finally {
     if (!keep) dropping.push(admin.unsafe(`drop database if exists ${database} with (force)`).then(() => { created.splice(created.indexOf(database), 1); }, () => undefined));
   }

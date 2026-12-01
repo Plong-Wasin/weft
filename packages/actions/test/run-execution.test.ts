@@ -113,9 +113,10 @@ test.concurrent("a Server Run stores a Markdown table reply as rich comment cont
   });
 });
 
-test("system-posted Agent final answers are retained for every lossy Markdown input", async () => {
-  const answers = ["![](https://x/y.png)", "<details>answer</details>", "<img src=x>", "[x](javascript:alert(1))", "[[Nope]]", "a[[0]]"];
-  for (const answer of answers) await withRollback(db, async (transaction) => {
+// One test per answer: a loop of six full set-ups in one test sat near the 5 s limit and missed it whenever the machine was busy.
+const lossyAnswers = ["![](https://x/y.png)", "<details>answer</details>", "<img src=x>", "[x](javascript:alert(1))", "[[Nope]]", "a[[0]]"];
+for (const answer of lossyAnswers) test.concurrent(`a system-posted Agent final answer is retained for the lossy Markdown input ${JSON.stringify(answer)}`, async () => {
+  await withRollback(db, async (transaction) => {
     const s = await setup(transaction);
     const { model } = scriptedModel([{ text: answer }]);
     await handleAgentRunJob(transaction, { runId: s.run.id }, { model });

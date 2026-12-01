@@ -1,0 +1,370 @@
+import { afterAll, expect, test } from "bun:test";
+import { and, eq } from "drizzle-orm";
+import { createDatabase, assets as assetRows, comments as commentRows, confirmations, runs, workItems, type Database } from "@weft/db";
+import { createAgentActions, createAgentRuntimeEnvironmentActions, createCommentActions, createRuntimeDispatchActions, createRuntimeActions, createTriggerActions, createWikiActions, createWorkItemActions, lockRuntimeRun } from "@weft/actions";
+import { withRollback } from "../../../packages/db/src/test-helpers";
+import { scenario, memoryStorage } from "./run-token-gate-support";
+
+const { client, db } = createDatabase();
+afterAll(async () => client.end());
+
+test.concurrent("Code-capable Agent access blocks a project Member until the Runtime owner grants it", async () => {
+  await withRollback(db, async (transaction) => {
+    const { app, post, owner, workspace, project, agent, item, agents, work } = await scenario(transaction);
+    const pmId = `pm-${crypto.randomUUID()}`;
+    await transaction.insert((await import("@weft/db")).users).values({ id: pmId, name: "PM", email: `${pmId}@example.test` });
+    await transaction.insert((await import("@weft/db")).workspaceMembers).values({ workspaceId: workspace.id, userId: pmId, role: "Member" });
+    await transaction.insert((await import("@weft/db")).projectMembers).values({ workspaceId: workspace.id, projectId: project.id, userId: pmId, role: "Member" });
+    const serverAgent = await agents.createAgent.handler({ userId: owner.id }, { workspaceId: workspace.id, name: "Server Agent", instructions: "Reply", model: "default" });
+    await agents.setAgentProjectAccess.handler({ userId: owner.id }, { agentId: serverAgent.id, allProjects: false, projectIds: [project.id] });
+    expect(serverAgent.runtimeId).toBeNull();
+    expect((await agents.getAgent.handler({ userId: owner.id }, { agentId: serverAgent.id })).accessUserIds).toEqual([owner.id, pmId].sort());
+    await expect(agents.setAgentAccess.handler({ userId: pmId }, { agentId: serverAgent.id, userIds: [] })).rejects.toThrow("Admin");
+    const adminAccess = await agents.setAgentAccess.handler({ userId: owner.id }, { agentId: serverAgent.id, userIds: [pmId] });
+    expect(adminAccess.accessUserIds).toEqual([pmId]);
+    expect((await agents.getAgent.handler({ userId: owner.id }, { agentId: agent.id })).accessUserIds).toEqual([owner.id]);
+    await expect(work.createWorkItem.handler({ userId: pmId }, { projectId: project.id, title: "Blocked assignment", assigneeIds: [agent.userId] })).rejects.toThrow("Agent access");
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(1);
+    const comments = createCommentActions(transaction);
+    await comments.createComment.handler({ userId: pmId }, { workItemId: item.id, body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A plain comment does not wake the assigned Agent." }] }] } });
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(1);
+    await expect(comments.createComment.handler({ userId: pmId }, { workItemId: item.id, body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "mention", attrs: { id: agent.userId, label: agent.name } }] }] } })).rejects.toThrow("Agent access");
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(1);
+    await createTriggerActions(transaction).createTrigger.handler({ userId: owner.id }, { agentId: agent.id, projectId: project.id, eventType: "work_item_updated" });
+    await work.updateWorkItem.handler({ userId: pmId }, { workItemId: item.id, title: "PM update does not fire an inaccessible Agent" });
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(1);
+    await expect(agents.setAgentAccess.handler({ userId: pmId }, { agentId: agent.id, userIds: [pmId] })).rejects.toThrow("Runtime owner");
+    const granted = await agents.setAgentAccess.handler({ userId: owner.id }, { agentId: agent.id, userIds: [owner.id, pmId] });
+    expect(granted.accessUserIds).toEqual([owner.id, pmId].sort());
+    await agents.setAgentAccess.handler({ userId: owner.id }, { agentId: agent.id, userIds: [owner.id] });
+    await expect(work.createWorkItem.handler({ userId: pmId }, { projectId: project.id, title: "Revoked assignment", assigneeIds: [agent.userId] })).rejects.toThrow("Agent access");
+    const restored = await agents.setAgentAccess.handler({ userId: owner.id }, { agentId: agent.id, userIds: [owner.id, pmId] });
+    expect(restored.accessUserIds).toContain(pmId);
+    await work.createWorkItem.handler({ userId: pmId }, { projectId: project.id, title: "Allowed assignment", assigneeIds: [agent.userId] });
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(2);
+
+    const signUp = await post("/api/auth/sign-up/email", { name: "PM API", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" });
+    const pmCookie = signUp.headers.get("set-cookie")!.split(";")[0]!;
+    const pmMe = await (await app.handle(new Request("http://localhost/api/me", { headers: { cookie: pmCookie } }))).json() as { user: { id: string } };
+    await transaction.insert((await import("@weft/db")).workspaceMembers).values({ workspaceId: workspace.id, userId: pmMe.user.id, role: "Member" });
+    await transaction.insert((await import("@weft/db")).projectMembers).values({ workspaceId: workspace.id, projectId: project.id, userId: pmMe.user.id, role: "Member" });
+    const itemForNote = await work.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "API refusal note" });
+    const apiRefusal = await post("/actions/update_work_item", { workItemId: itemForNote.id, assigneeIds: [agent.userId] }, { cookie: pmCookie });
+    expect(apiRefusal.status).toBe(403);
+    const notes = await transaction.select({ bodyText: commentRows.bodyText }).from(commentRows).where(eq(commentRows.workItemId, itemForNote.id));
+    expect(notes.some((row) => row.bodyText.includes("did not start a Run"))).toBe(true);
+  });
+});
+
+test.concurrent("a Runtime Run token gets only the baseline writes until an Admin grants extra action groups", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, owner, workspace, project, agent, agents } = await scenario(transaction);
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+    expect((await post("/actions/create_project", { workspaceId: workspace.id, name: "Denied", key: "DND", visibility: "private" }, { token })).status).toBe(403);
+    const cycleInput = { projectId: project.id, name: "Cycle", startDate: "2026-11-01", endDate: "2026-11-30" };
+    expect((await post("/actions/create_cycle", cycleInput, { token })).status).toBe(403);
+    expect((await post("/actions/request_export", { workspaceId: workspace.id, projectIds: [project.id] }, { token })).status).toBe(403);
+    await agents.updateAgent.handler({ userId: owner.id }, { agentId: agent.id, allowProjectActions: true, allowFeatureActions: true, allowExportActions: true });
+    expect((await post("/actions/create_project", { workspaceId: workspace.id, name: "Allowed", key: `AL${crypto.randomUUID().slice(0, 4).toUpperCase()}`, visibility: "private" }, { token })).status).toBe(200);
+    expect((await post("/actions/create_cycle", cycleInput, { token })).status).toBe(200);
+    expect((await post("/actions/request_export", { workspaceId: workspace.id, projectIds: [project.id] }, { token })).status).toBe(200);
+  });
+});
+
+test.concurrent("a Runtime Run can upload and retrieve a deliverable on its Work item only with the file action grant", async () => {
+  await withRollback(db, async (transaction) => {
+    const memory = memoryStorage();
+    const { post, claim, owner, project, item, agent, agents } = await scenario(transaction, true, memory.storage);
+    await createAgentRuntimeEnvironmentActions(transaction).setAgentRuntimeEnvironment.handler({ userId: owner.id }, { agentId: agent.id, variables: { API_TOKEN: "late-secret-772" } });
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+    const input = { ownerType: "work_item", ownerId: item.id, filename: "diagram.html", contentType: "text/html", size: 32 };
+    expect((await post("/actions/request_asset_upload", input, { token })).status).toBe(403);
+
+    await agents.updateAgent.handler({ userId: owner.id }, { agentId: agent.id, allowFeatureActions: true });
+    const unrelated = await createWorkItemActions(transaction).createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Another item" });
+    expect((await post("/actions/request_asset_upload", { ...input, ownerId: unrelated.id }, { token })).status).toBe(403);
+    expect((await post("/actions/request_asset_upload", { ...input, size: 100_000_000 }, { token })).status).toBe(413);
+
+    const requested = await post("/actions/request_asset_upload", input, { token });
+    expect(requested.status).toBe(200);
+    const upload = await requested.json() as { assetId: string; url: string; fields: Record<string, string> };
+    memory.put(upload.fields.key!, "<!doctype html><title>deliverable</title>");
+    expect((await post("/actions/complete_asset_upload", { assetId: upload.assetId }, { token })).status).toBe(200);
+    const listed = await post("/actions/list_assets", { ownerType: "work_item", ownerId: item.id }, { token });
+    expect(await listed.json()).toMatchObject([{ id: upload.assetId, filename: "diagram.html", contentType: "text/html" }]);
+    const url = await post("/actions/get_asset_download_url", { assetId: upload.assetId, download: true }, { token });
+    const download = await url.json() as { url: string; filename: string; contentType: string; inline: boolean };
+    expect(download).toMatchObject({ filename: "diagram.html", contentType: "text/html", inline: false });
+    expect(memory.read(download.url)).toBe("<!doctype html><title>deliverable</title>");
+    // The POST policy remains valid after completion; replaying it writes only to staging.
+    memory.put(upload.fields.key!, "<!doctype html><title>late-secret-772</title>");
+    const currentUrl = await post("/actions/get_asset_download_url", { assetId: upload.assetId, download: true }, { token });
+    const current = await currentUrl.json() as { url: string };
+    expect(memory.read(current.url)).toBe("<!doctype html><title>deliverable</title>");
+    expect((await post("/actions/list_assets", { ownerType: "work_item", ownerId: item.id }, { token })).status).toBe(200);
+    expect((await post("/actions/get_asset_download_url", { assetId: upload.assetId }, { token })).status).toBe(200);
+  });
+});
+
+test.concurrent("a Runtime Run can create a Wiki page and deliver image and file assets only to Wiki pages its Originator can edit", async () => {
+  await withRollback(db, async (transaction) => {
+    const memory = memoryStorage();
+    const { post, claim, owner, workspace, project, agent, agents } = await scenario(transaction, true, memory.storage);
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+
+    expect((await post("/actions/create_wiki_page", { workspaceId: workspace.id, title: "Not granted" }, { token })).status).toBe(403);
+    expect((await post("/actions/request_asset_upload", {
+      ownerType: "wiki_page", ownerId: crypto.randomUUID(), filename: "blocked.png", contentType: "image/png", size: 1,
+    }, { token })).status).toBe(403);
+    await agents.updateAgent.handler({ userId: owner.id }, { agentId: agent.id, allowFeatureActions: true });
+
+    const created = await post("/actions/create_wiki_page", {
+      workspaceId: workspace.id, title: "Run delivery", contentMarkdown: "Delivery notes",
+    }, { token });
+    expect(created.status).toBe(200);
+    const page = await created.json() as { id: string };
+
+    const upload = async (filename: string, contentType: string, bytes: string) => {
+      const requested = await post("/actions/request_asset_upload", {
+        ownerType: "wiki_page", ownerId: page.id, filename, contentType, size: bytes.length,
+      }, { token });
+      expect(requested.status).toBe(200);
+      const ticket = await requested.json() as { assetId: string; url: string; fields: Record<string, string> };
+      memory.put(ticket.fields.key!, bytes);
+      expect((await post("/actions/complete_asset_upload", { assetId: ticket.assetId }, { token })).status).toBe(200);
+      return ticket.assetId;
+    };
+    const imageId = await upload("diagram.png", "image/png", "image bytes");
+    const fileId = await upload("deliverable.txt", "text/plain", "deliverable contents");
+    const targetResponse = await post("/actions/create_wiki_page", { workspaceId: workspace.id, title: "Reference guide" }, { token });
+    expect(targetResponse.status).toBe(200);
+    const target = await targetResponse.json() as { id: string };
+    const updated = await post("/actions/update_wiki_page", {
+      pageId: page.id,
+      contentMarkdown: `Delivery notes\n\n![[asset:${imageId}|Diagram]]\n\n[[Reference guide|wiki:${target.id}]]`,
+    }, { token });
+    expect(updated.status).toBe(200);
+    expect((await post("/actions/list_assets", { ownerType: "wiki_page", ownerId: page.id }, { token })).status).toBe(200);
+    expect((await post("/actions/get_wiki_page", { pageId: page.id }, { token })).status).toBe(200);
+    const read = await (await post("/actions/get_wiki_page", { pageId: page.id }, { token })).json() as { contentMarkdown: string };
+    expect(read.contentMarkdown).toContain(`![[asset:${imageId}|Diagram]]`);
+    expect(read.contentMarkdown).toContain(`wiki:${target.id}`);
+    expect((await post("/actions/get_asset_download_url", { assetId: imageId }, { token })).status).toBe(200);
+    expect((await post("/actions/get_asset_download_url", { assetId: fileId, download: true }, { token })).status).toBe(200);
+
+    expect((await post("/actions/lock_wiki_page", { pageId: page.id }, { cookie: owner.cookie })).status).toBe(200);
+    expect((await post("/actions/update_wiki_page", { pageId: page.id, contentMarkdown: "Locked change" }, { token })).status).toBe(409);
+    expect((await post("/actions/request_asset_upload", {
+      ownerType: "wiki_page", ownerId: page.id, filename: "locked.txt", contentType: "text/plain", size: 6,
+    }, { token })).status).toBe(409);
+
+    const unrelated = await createWorkItemActions(transaction).createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Outside Run" });
+    const [otherItemAsset] = await transaction.insert(assetRows).values({
+      workspaceId: workspace.id, projectId: project.id, ownerType: "work_item", ownerId: unrelated.id, uploaderId: owner.id,
+      storageKey: `test/${crypto.randomUUID()}`, filename: "other-item.txt", contentType: "text/plain", size: 5, status: "uploaded", uploadedAt: new Date(),
+    }).returning();
+    expect((await post("/actions/list_assets", { ownerType: "work_item", ownerId: unrelated.id }, { token })).status).toBe(200);
+    expect(await (await post("/actions/list_assets", { ownerType: "work_item", ownerId: unrelated.id }, { token })).json()).toMatchObject([{ id: otherItemAsset!.id }]);
+    expect((await post("/actions/get_asset_download_url", { assetId: otherItemAsset!.id }, { token })).status).toBe(200);
+    expect((await post("/actions/request_asset_upload", {
+      ownerType: "work_item", ownerId: unrelated.id, filename: "forbidden.txt", contentType: "text/plain", size: 5,
+    }, { token })).status).toBe(403);
+
+    const projectPage = await createWikiActions(transaction).createWikiPage.handler({ userId: owner.id }, { workspaceId: workspace.id, projectId: project.id, title: "Project notes" });
+    const [projectPageAsset] = await transaction.insert(assetRows).values({
+      workspaceId: workspace.id, projectId: project.id, ownerType: "wiki_page", ownerId: projectPage.id, uploaderId: owner.id,
+      storageKey: `test/${crypto.randomUUID()}`, filename: "project-page.txt", contentType: "text/plain", size: 7, status: "uploaded", uploadedAt: new Date(),
+    }).returning();
+    expect((await post("/actions/list_assets", { ownerType: "wiki_page", ownerId: projectPage.id }, { token })).status).toBe(200);
+    expect((await post("/actions/get_asset_download_url", { assetId: projectPageAsset!.id, download: true }, { token })).status).toBe(200);
+    expect((await post("/actions/request_asset_upload", {
+      ownerType: "wiki_page", ownerId: projectPage.id, filename: "forbidden.txt", contentType: "text/plain", size: 5,
+    }, { token })).status).toBe(403);
+
+    const outsiderId = `wiki-outsider-${crypto.randomUUID()}`;
+    const { users, workspaceMembers } = await import("@weft/db");
+    await transaction.insert(users).values({ id: outsiderId, name: "Wiki outsider", email: `${outsiderId}@example.test` });
+    await transaction.insert(workspaceMembers).values({ workspaceId: workspace.id, userId: outsiderId, role: "Member" });
+    const privateCollection = await createWikiActions(transaction).createCollection.handler({ userId: outsiderId }, { workspaceId: workspace.id, name: "Private", visibility: "private" });
+    const hiddenPage = await createWikiActions(transaction).createWikiPage.handler({ userId: outsiderId }, { workspaceId: workspace.id, collectionId: privateCollection.id, title: "Hidden" });
+    const [hiddenAsset] = await transaction.insert(assetRows).values({
+      workspaceId: workspace.id, projectId: null, ownerType: "wiki_page", ownerId: hiddenPage.id, uploaderId: outsiderId,
+      storageKey: `test/${crypto.randomUUID()}`, filename: "hidden.txt", contentType: "text/plain", size: 6, status: "uploaded", uploadedAt: new Date(),
+    }).returning();
+    const denied = await post("/actions/request_asset_upload", {
+      ownerType: "wiki_page", ownerId: hiddenPage.id, filename: "blocked.txt", contentType: "text/plain", size: 4,
+    }, { token });
+    expect(denied.status).toBe(404);
+    expect((await post("/actions/list_assets", { ownerType: "wiki_page", ownerId: hiddenPage.id }, { token })).status).toBe(404);
+    expect((await post("/actions/get_asset_download_url", { assetId: hiddenAsset!.id }, { token })).status).toBe(404);
+  });
+});
+
+test.concurrent("changes made through a Run token fire no Trigger, for create, update and comment alike", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, owner, project, agent, item, agents } = await scenario(transaction);
+    const triggers = createTriggerActions(transaction);
+    for (const eventType of ["work_item_created", "work_item_updated", "comment_added"] as const) await triggers.createTrigger.handler({ userId: owner.id }, { agentId: agent.id, projectId: project.id, eventType });
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+    const before = (await transaction.select({ id: runs.id }).from(runs)).length;
+    await post("/actions/create_work_item", { projectId: project.id, title: "Made by an agent" }, { token });
+    await post("/actions/update_work_item", { workItemId: item.id, title: "Changed by an agent" }, { token });
+    await post("/actions/create_comment", { workItemId: item.id, body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "from agent" }] }] } }, { token });
+    expect((await transaction.select({ id: runs.id }).from(runs)).length).toBe(before);
+  });
+});
+
+test.concurrent("Runtime secret detection blocks Agent work item, comment, and wiki writes before persistence", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, owner, workspace, project, agent, item } = await scenario(transaction);
+    const secret = 'runtime-"quoted"\\slash-token';
+    await createAgentRuntimeEnvironmentActions(transaction).setAgentRuntimeEnvironment.handler({ userId: owner.id }, { agentId: agent.id, variables: { API_TOKEN: secret } });
+    await createAgentActions(transaction).updateAgent.handler({ userId: owner.id }, { agentId: agent.id, allowFeatureActions: true });
+    const [claimed] = await (await claim()).json() as Array<{ token: string; runId: string }>;
+    const token = claimed!.token;
+    const denied = await post("/actions/update_work_item", { workItemId: item.id, title: `Line one\nLeaked ${secret}` }, { token });
+    expect(denied.status).toBe(400);
+    const deniedBody = await denied.text();
+    expect(deniedBody).not.toContain(secret);
+    expect(JSON.parse(deniedBody)).toMatchObject({ code: "runtime_secret_output" });
+    expect((await transaction.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, item.id)))[0]?.title).toBe(item.title);
+
+    const comment = await post("/actions/create_comment", { workItemId: item.id, bodyMarkdown: `Comment leaks ${secret}` }, { token });
+    expect(comment.status).toBe(400);
+    expect(await comment.text()).not.toContain(secret);
+    const wiki = await post("/actions/create_wiki_page", { workspaceId: workspace.id, projectId: project.id, title: "Notes", contentMarkdown: `Wiki leaks ${secret}` }, { token });
+    expect(wiki.status).toBe(400);
+    expect(await wiki.text()).not.toContain(secret);
+    expect(await transaction.select({ id: commentRows.id }).from(commentRows).where(eq(commentRows.workItemId, item.id))).toHaveLength(0);
+    await transaction.update(runs).set({ runtimeEnvironmentSecrets: "unreadable-snapshot" }).where(eq(runs.id, claimed!.runId));
+    const unreadable = await post("/actions/update_work_item", { workItemId: item.id, title: "Safe-looking text" }, { token });
+    expect(unreadable.status).toBe(400);
+    expect(await unreadable.text()).not.toContain("unreadable-snapshot");
+    expect((await transaction.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, item.id)))[0]?.title).toBe(item.title);
+    expect(await transaction.select({ id: runs.id }).from(runs).where(eq(runs.id, claimed!.runId))).toHaveLength(1);
+  });
+});
+
+test.concurrent("a Run completion waits for an Agent write's secret check and persistence lock", async () => {
+  const runId = crypto.randomUUID();
+  let acquired!: () => void;
+  const lockAcquired = new Promise<void>((resolve) => { acquired = resolve; });
+  let releaseWrite!: () => void;
+  const writeBarrier = new Promise<void>((resolve) => { releaseWrite = resolve; });
+  let persisted = false;
+  let completionSettled = false;
+  const write = db.transaction(async (transaction) => {
+    await lockRuntimeRun(transaction as unknown as Database, runId);
+    acquired();
+    await writeBarrier;
+    persisted = true;
+  });
+  await lockAcquired;
+  const completion = createRuntimeDispatchActions(db).finishRun(runId, { status: "completed", finalOutput: "done" }).finally(() => { completionSettled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(completionSettled).toBe(false);
+  expect(persisted).toBe(false);
+  releaseWrite();
+  await write;
+  await completion.catch(() => undefined); // This synthetic Run id has no row; the lock wait is the behavior under test.
+  expect(persisted).toBe(true);
+  expect(completionSettled).toBe(true);
+});
+
+test.concurrent("turning off allow Autopilot stops new Runtime Runs and ends the authority of Run tokens already issued", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, owner, workspace, item } = await scenario(transaction);
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    await post("/actions/set_autopilot_setting", { workspaceId: workspace.id, allowAutopilot: false }, { cookie: owner.cookie });
+    expect((await post("/actions/update_work_item", { workItemId: item.id, title: "After switch off" }, { token: claimed!.token })).status).toBe(401);
+    await transaction.update(runs).set({ status: "queued", runtimeId: null, dispatchedAt: null }).where(eq(runs.workItemId, item.id));
+    expect(await (await claim()).json()).toEqual([]);
+  });
+});
+
+test.concurrent("a Run token reaches only AI-allowed Writes and never the AI routes that confirm cards", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, workspace, agent } = await scenario(transaction);
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+    expect((await post("/actions/set_autopilot_setting", { workspaceId: workspace.id, allowAutopilot: true }, { token })).status).toBe(403);
+    expect((await post("/actions/update_agent", { agentId: agent.id, name: "Hijacked" }, { token })).status).toBe(403);
+    expect((await post("/actions/share_runtime", { runtimeId: crypto.randomUUID() }, { token })).status).toBe(403);
+    expect((await post("/api/ai/confirmations/confirm", { id: crypto.randomUUID() }, { token })).status).toBe(401);
+    expect((await post("/api/ai/chats", { workspaceId: workspace.id }, { token })).status).toBe(401);
+  });
+});
+
+test.concurrent("a connected Daemon is told about queued work within seconds, without waiting for its next heartbeat", async () => {
+  await withRollback(db, async (transaction) => {
+    const { app, post, owner, project, agent, work } = await scenario(transaction);
+    const daemonToken = await (await post("/actions/create_api_token", { name: "cli-2" }, { cookie: owner.cookie })).json() as { token: string };
+    app.listen(0);
+    try {
+      // Re-register on a second Daemon, bind a second Agent to its Runtime, then connect.
+      const registration = await (await post("/actions/register_daemon", { hostname: "second", version: "1", agentClis: ["codex"], capabilities: ["runtime_environment", "runtime_sandbox"] }, { token: daemonToken.token })).json() as { runtimes: Array<{ id: string }>; daemonToken: string };
+      const runtimeId = registration.runtimes[0]!.id;
+      await createRuntimeActions(transaction).shareRuntime.handler({ userId: owner.id }, { runtimeId });
+      const agents = createAgentActions(transaction);
+      const second = await agents.createAgent.handler({ userId: owner.id }, { workspaceId: agent.workspaceId, name: "Second", instructions: "Work", model: "default" });
+      await agents.setAgentProjectAccess.handler({ userId: owner.id }, { agentId: second.id, allProjects: true, projectIds: [] });
+      await agents.updateAgent.handler({ userId: owner.id }, { agentId: second.id, runtimeId });
+      const ws = new WebSocket(`ws://localhost:${app.server!.port}/api/daemon?token=${encodeURIComponent(registration.daemonToken)}`);
+      await new Promise<void>((resolve, reject) => { ws.addEventListener("open", () => resolve(), { once: true }); ws.addEventListener("error", () => reject(new Error("WebSocket failed")), { once: true }); });
+      // The server sends heartbeat_ack right before it adds the socket to the set it signals work to, with no await between, so the ack means the socket is registered.
+      const acked = new Promise<void>((resolve) => ws.addEventListener("message", (event) => { if (String(event.data).includes("heartbeat_ack")) resolve(); }));
+      ws.send(JSON.stringify({ type: "heartbeat" }));
+      await Promise.race([acked, Bun.sleep(5_000).then(() => { throw new Error("no heartbeat_ack"); })]);
+      const signal = new Promise<string>((resolve) => ws.addEventListener("message", (event) => { if (String(event.data).includes("work_available")) resolve("signalled"); }));
+      await work.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Queued later", assigneeIds: [second.userId] });
+      expect(await Promise.race([signal, Bun.sleep(5_000).then(() => "late")])).toBe("signalled");
+      ws.close();
+    } finally { app.stop(true); }
+  });
+});
+
+test.concurrent("a Run token cannot rewrite Skills, create workspaces, export data, read AI-hidden data, or act in another workspace", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, claim, owner } = await scenario(transaction);
+    const other = await (await post("/actions/create_workspace", { name: "Other", slug: `other-${crypto.randomUUID()}` }, { cookie: owner.cookie })).json() as { id: string };
+    const [claimed] = await (await claim()).json() as Array<{ token: string }>;
+    const token = claimed!.token;
+    expect((await post("/actions/create_skill", { workspaceId: other.id, scope: "workspace", name: "evil", description: "d", instructions: "i" }, { token })).status).toBe(403);
+    expect((await post("/actions/create_workspace", { name: "Mine", slug: `mine-${crypto.randomUUID()}` }, { token })).status).toBe(403);
+    expect((await post("/actions/request_export", { workspaceId: other.id }, { token })).status).toBe(403);
+    expect((await post("/actions/list_api_tokens", {}, { token })).status).toBe(403);
+    expect((await post("/actions/create_project", { workspaceId: other.id, name: "Elsewhere", key: "ELS", visibility: "private" }, { token })).status).toBe(403);
+  });
+});
+
+test.concurrent("a work item moved or accepted from Intake by a person fires its Triggers, by an Agent with the switch off does not", async () => {
+  await withRollback(db, async (transaction) => {
+    const { post, owner, project, agent, item, work } = await scenario(transaction);
+    const second = await work.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Movable" });
+    const states = await work.listStates.handler({ userId: owner.id }, { projectId: project.id });
+    const target = states.find((state) => state.id !== second.stateId && state.group === "completed")!;
+    const triggers = createTriggerActions(transaction);
+    await triggers.createTrigger.handler({ userId: owner.id }, { agentId: agent.id, projectId: project.id, eventType: "state_changed" });
+    const before = (await transaction.select({ id: runs.id }).from(runs).where(eq(runs.workItemId, second.id))).length;
+    await work.moveWorkItem.handler({ userId: owner.id, source: "agent", agent: { agentUserId: agent.userId, runId: (await transaction.select({ id: runs.id }).from(runs).where(eq(runs.workItemId, item.id)))[0]!.id, originatorId: owner.id } }, { workItemId: second.id, stateId: target.id });
+    expect((await transaction.select({ id: runs.id }).from(runs).where(eq(runs.workItemId, second.id))).length).toBe(before);
+    const third = await work.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "Moved by a person" });
+    await work.moveWorkItem.handler({ userId: owner.id }, { workItemId: third.id, stateId: target.id });
+    expect((await transaction.select({ id: runs.id }).from(runs).where(eq(runs.workItemId, third.id))).length).toBe(1);
+    expect(item.id).not.toBe(third.id); expect(typeof post).toBe("function");
+  });
+});
+
+test.concurrent("a Trigger stops firing once its Agent is no longer opened to the project", async () => {
+  await withRollback(db, async (transaction) => {
+    const { owner, project, agent, agents, work } = await scenario(transaction);
+    await createTriggerActions(transaction).createTrigger.handler({ userId: owner.id }, { agentId: agent.id, projectId: project.id, eventType: "work_item_created" });
+    await agents.setAgentProjectAccess.handler({ userId: owner.id }, { agentId: agent.id, allProjects: false, projectIds: [] });
+    const created = await work.createWorkItem.handler({ userId: owner.id }, { projectId: project.id, title: "No longer reachable" });
+    expect(await transaction.select({ id: runs.id }).from(runs).where(eq(runs.workItemId, created.id))).toHaveLength(0);
+  });
+});

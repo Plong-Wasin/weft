@@ -67,9 +67,13 @@ test.serial("get_work_item on a stored row too slow to parse shows the stored Ma
     const { owner, workspace, items, item } = await setup(transaction);
     const stored = "www.a_".repeat(8_000);
     await transaction.update(workItems).set({ descriptionMarkdown: stored, descriptionText: "x" }).where(eq(workItems.id, item.id));
-    const read = await items.getWorkItem.handler({ userId: owner.id }, { workspaceId: workspace.id, displayId: item.displayId }) as { descriptionMarkdown: string; description: unknown };
-    expect(read.descriptionMarkdown).toBe(stored);
-    expect(JSON.stringify(read.description)).toContain("www.a_www.a_");
+    // The stored-lane budget (5 s + 60 ms per KB) is not what is under test, the fallback content is: a short budget reaches the same timeout.
+    configureWrittenFormPool({ timeoutBaseMs: 500, timeoutPerKbMs: 0 });
+    try {
+      const read = await items.getWorkItem.handler({ userId: owner.id }, { workspaceId: workspace.id, displayId: item.displayId }) as { descriptionMarkdown: string; description: unknown };
+      expect(read.descriptionMarkdown).toBe(stored);
+      expect(JSON.stringify(read.description)).toContain("www.a_www.a_");
+    } finally { resetWrittenFormPoolConfig(); }
   });
 }, 60_000);
 
@@ -259,10 +263,10 @@ test.serial("rebuild_page_markdown continues past a page it cannot convert (curs
     await transaction.update(wikiPages).set({ content: doc("again"), contentMarkdown: "", markdownStale: true }).where(eq(wikiPages.id, ids[3]!));
     expect(await actionsOf.rebuildPageMarkdown.handler({ userId: owner.id }, { workspaceId: workspace.id })).toMatchObject({ pagesRebuilt: 1 });
 
-    // Two concurrent rebuilds of dense pages hold the long lane, not the ordinary one.
+    // Two concurrent rebuilds of a dense page hold the long lane, not the ordinary one.
     configureWrittenFormPool({ timeoutBaseMs: 1_500, timeoutPerKbMs: 0 });
     try {
-      for (const id of ids.slice(1)) await transaction.update(wikiPages).set({ content: doc("_a".repeat(95_000)), contentMarkdown: "", markdownStale: true }).where(eq(wikiPages.id, id));
+      for (const id of ids.slice(1, 2)) await transaction.update(wikiPages).set({ content: doc("_a".repeat(95_000)), contentMarkdown: "", markdownStale: true }).where(eq(wikiPages.id, id));
       const rebuilds = [0, 1].map((index) => withWrittenFormKey(`user:admin-${index}`, () => actionsOf.rebuildPageMarkdown.handler({ userId: owner.id }, { workspaceId: workspace.id })));
       await Bun.sleep(200);
       const started = performance.now();

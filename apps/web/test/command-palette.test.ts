@@ -20,6 +20,16 @@ test("Cmd+K on Mac and Ctrl+K elsewhere toggle the palette; other combinations d
   expect(isPaletteToggle(event("j", { ctrlKey: true }))).toBe(false);
 });
 
+test("the shortcut works on a non-Latin layout, where `key` is not the letter k", () => {
+  // Thai Kedmanee: the physical K key types "า", so `key` alone never says "k" while Ctrl is held.
+  expect(isPaletteToggle({ ...event("า", { ctrlKey: true }), code: "KeyK" })).toBe(true);
+  expect(isPaletteToggle({ ...event("า", { metaKey: true }), code: "KeyK" })).toBe(true);
+  expect(isPaletteToggle({ ...event("า", { ctrlKey: true }), code: "KeyJ" })).toBe(false);
+  // A Latin layout that moves letters keeps meaning what it types: Dvorak's physical K types "t".
+  expect(isPaletteToggle({ ...event("t", { ctrlKey: true }), code: "KeyK" })).toBe(false);
+  expect(isPaletteToggle({ ...event("k", { ctrlKey: true }), code: "KeyV" })).toBe(true);
+});
+
 test("the shortcut is shown with Command on Mac and Ctrl elsewhere", () => {
   expect(isMacPlatform("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)")).toBe(true);
   expect(isMacPlatform("Mozilla/5.0 (X11; Linux x86_64)")).toBe(false);

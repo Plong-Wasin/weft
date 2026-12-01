@@ -57,14 +57,14 @@ for (const { month, length, ...expected } of months) for (const weekStart of ["s
     expect(cells[lead]).toBe(`${month}-01`);
   });
 
-  test(`${month} with weeks from ${weekStart}: Gantt week zoom starts one week back`, () => {
+  test(`${month} with weeks from ${weekStart}: Gantt week marks start on the first day of the week`, () => {
     const [year, index] = month.split("-").map(Number);
     const placement = ganttPlacement([], new Date(year!, index! - 1, 1), "week", new Date(year!, index! - 1, 1), weekStart);
-    const weekBefore = new Date(`${expected[weekStart].first}T00:00:00Z`);
-    weekBefore.setUTCDate(weekBefore.getUTCDate() - 7);
-    expect(placement.days).toHaveLength(14);
-    expect(placement.start).toBe(weekBefore.toISOString().slice(0, 10));
-    expect(placement.today).toBe(7 + expected[weekStart].lead);
+    expect(placement.days[placement.today]).toBe(`${month}-01`);
+    const marked = placement.weekStarts.map((day) => new Date(`${placement.days[day]}T00:00:00Z`).getUTCDay());
+    expect(new Set(marked)).toEqual(new Set([weekStart === "monday" ? 1 : 0]));
+    expect(placement.weekStarts.every((day, at) => at === 0 || day - placement.weekStarts[at - 1]! === 7)).toBe(true);
+    expect(placement.days).toContain(expected[weekStart].first);
   });
 }
 

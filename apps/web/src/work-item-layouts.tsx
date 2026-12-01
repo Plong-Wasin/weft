@@ -64,7 +64,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
   const [ganttZoom, setGanttZoom] = React.useState<GanttZoom>("month");
   const [ganttAnchor, setGanttAnchor] = React.useState(() => new Date());
   const [weekStart] = useWeekStart();
-  const ganttPointerStart = React.useRef<{ x: number } | null>(null);
+  const ganttPointerStart = React.useRef<{ x: number; scroll: number } | null>(null);
   /** `at` is a day delta for "move" and a day index for the "start" and "due" edges. */
   type GanttPreview = { id: string; kind: "move" | "start" | "due"; at: number };
   /** Preview of the bar being dragged now. */
@@ -291,50 +291,127 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     setNote(null);
     setItems((rows) => rows.map((row) => row.id === id ? { ...row, ...result.data } : row));
   };
-  const gantt = ganttPlacement(items, ganttAnchor, ganttZoom, new Date(), weekStart);
-  const shiftGanttAnchor = (direction: -1 | 1) => setGanttAnchor((date) => ganttZoom === "week"
-    ? new Date(date.getFullYear(), date.getMonth(), date.getDate() + direction * 14)
-    : ganttZoom === "month" ? new Date(date.getFullYear(), date.getMonth() + direction, 1)
-      : new Date(date.getFullYear(), date.getMonth() + direction * 3, 1));
-  const ganttEdgeStart = React.useRef<{ x: number } | null>(null);
-  const ganttLastDay = gantt.days[gantt.days.length - 1]!;
-  const startClipped = (item: Item) => (item.startDate ?? item.dueDate ?? "").slice(0, 10) < gantt.start;
-  const dueClipped = (item: Item) => (item.dueDate ?? item.startDate ?? "").slice(0, 10) > ganttLastDay;
+  const gantt = React.useMemo(() => ganttPlacement(items, ganttAnchor, ganttZoom, new Date(), weekStart), [items, ganttAnchor, ganttZoom, weekStart]);
+  const ganttScroller = React.useRef<HTMLDivElement | null>(null);
+  /** Index of the leftmost visible day, kept in a ref so a scroll that stays in one month re-renders nothing. */
+  const ganttLeftIndex = React.useRef(0);
+  const ganttLatest = React.useRef(gantt);
+  ganttLatest.current = gantt;
+  const [ganttLeftMonth, setGanttLeftMonth] = React.useState(() => ({ year: new Date().getFullYear(), month: new Date().getMonth() }));
+  const ganttDayIndex = (date: Date) => Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12).getTime() - new Date(`${gantt.start}T12:00:00`).getTime()) / 86400000);
+  const ganttSmooth = (): ScrollBehavior => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  /** Width of the sticky label column, which hides the first pixels of the scroll area. */
+  const ganttLabelWidth = (scroller: HTMLElement) => scroller.querySelector<HTMLElement>("[data-gantt-label]")?.getBoundingClientRect().width ?? 0;
+  const noteGanttScroll = (scroller: HTMLElement) => {
+    const current = ganttLatest.current;
+    const index = Math.max(0, Math.min(current.days.length - 1, Math.floor(scroller.scrollLeft / current.pxPerDay)));
+    ganttLeftIndex.current = index;
+    const [year, month] = current.days[index]!.split("-").map(Number);
+    setGanttLeftMonth((prev) => prev.year === year && prev.month === month! - 1 ? prev : { year: year!, month: month! - 1 });
+  };
+  /** Opens the timeline with today a quarter of the way in, so the days just behind it are in view too. */
+  const attachGanttScroller = React.useCallback((node: HTMLDivElement | null) => {
+    ganttScroller.current = node;
+    if (!node) return;
+    const current = ganttLatest.current;
+    node.scrollLeft = Math.max(0, current.today * current.pxPerDay - (node.clientWidth - ganttLabelWidth(node)) / 4);
+    noteGanttScroll(node);
+  }, []);
+  /** Zoom keeps the leftmost date still: the same day index sits at the left edge at the new scale. */
+  const ganttPxSeen = React.useRef(gantt.pxPerDay);
+  React.useLayoutEffect(() => {
+    if (ganttPxSeen.current === gantt.pxPerDay) return;
+    ganttPxSeen.current = gantt.pxPerDay;
+    if (ganttScroller.current) ganttScroller.current.scrollLeft = ganttLeftIndex.current * gantt.pxPerDay;
+  }, [gantt.pxPerDay]);
+  const scrollGanttTo = (index: number) => ganttScroller.current?.scrollTo({ left: Math.max(0, index * gantt.pxPerDay), behavior: ganttSmooth() });
+  /** One step: a week view moves 14 days, a month view one month, a quarter view three, from the leftmost visible day. */
+  const shiftGantt = (direction: -1 | 1) => {
+    const left = new Date(`${gantt.days[ganttLeftIndex.current]!}T12:00:00`);
+    scrollGanttTo(ganttZoom === "week" ? ganttLeftIndex.current + direction * 14
+      : ganttDayIndex(new Date(left.getFullYear(), left.getMonth() + direction * (ganttZoom === "month" ? 1 : 3), Math.min(left.getDate(), new Date(left.getFullYear(), left.getMonth() + direction * (ganttZoom === "month" ? 1 : 3) + 1, 0).getDate()))));
+  };
+  const scrollGanttToday = () => {
+    const scroller = ganttScroller.current;
+    if (scroller) scroller.scrollTo({ left: Math.max(0, (gantt.today + 0.5) * gantt.pxPerDay - (scroller.clientWidth - ganttLabelWidth(scroller)) / 2), behavior: ganttSmooth() });
+  };
+  const ganttEdgeStart = React.useRef<{ x: number; scroll: number } | null>(null);
+  /** Moves the scroll area while a drag holds the pointer near its edge, then re-runs the preview, because the pointer stands still while the timeline slides under it. */
+  const ganttAutoScroll = React.useRef<{ x: number; frame: number; refresh: () => void } | null>(null);
+  const stopGanttAutoScroll = () => {
+    if (ganttAutoScroll.current) cancelAnimationFrame(ganttAutoScroll.current.frame);
+    ganttAutoScroll.current = null;
+  };
+  const feedGanttAutoScroll = (clientX: number, refresh: () => void) => {
+    const scroller = ganttScroller.current;
+    if (!scroller) return;
+    const state = ganttAutoScroll.current ??= { x: clientX, frame: 0, refresh };
+    state.x = clientX;
+    state.refresh = refresh;
+    if (state.frame) return;
+    const zone = 56;
+    const tick = () => {
+      const box = scroller.getBoundingClientRect();
+      const inner = box.left + ganttLabelWidth(scroller);
+      const x = ganttAutoScroll.current?.x ?? 0;
+      const speed = x < inner + zone ? -Math.min(1, (inner + zone - x) / zone) : x > box.right - zone ? Math.min(1, (x - (box.right - zone)) / zone) : 0;
+      if (speed) {
+        const before = scroller.scrollLeft;
+        scroller.scrollLeft += Math.sign(speed) * Math.max(2, Math.round(Math.abs(speed) * 18));
+        if (scroller.scrollLeft !== before) ganttAutoScroll.current?.refresh();
+      }
+      if (ganttAutoScroll.current) ganttAutoScroll.current.frame = requestAnimationFrame(tick);
+    };
+    state.frame = requestAnimationFrame(tick);
+  };
   /** Keeps the same object when nothing changed, so a pointermove inside one day does not re-render the whole layout. */
   const showGanttDrag = (next: GanttPreview) => setGanttDrag((prev) => prev && prev.id === next.id && prev.kind === next.kind && prev.at === next.at ? prev : next);
-  const clearGanttDrag = () => setGanttDrag(null);
+  const clearGanttDrag = () => { stopGanttAutoScroll(); setGanttDrag(null); };
   /** Moves a released drag to the saving slot, where a press on another bar cannot wipe it. Returns the function that drops it once the request is answered. */
   const saveGanttPreview = (preview: GanttPreview) => {
     setGanttSaving((rows) => ({ ...rows, [preview.id]: preview }));
     clearGanttDrag();
     return () => setGanttSaving((rows) => rows[preview.id] === preview ? Object.fromEntries(Object.entries(rows).filter(([id]) => id !== preview.id)) : rows);
   };
-  const ganttEdgePreview = (event: React.PointerEvent<HTMLSpanElement>, item: Item, edge: "start" | "due") => {
+  /** The day under a pointer in a bar's timeline; the timeline's own box moves with the scroll, so no scroll offset is added. */
+  const ganttEdgeDay = (timeline: HTMLElement, clientX: number) => Math.max(0, Math.min(gantt.days.length - 1, Math.floor((clientX - timeline.getBoundingClientRect().left) / gantt.pxPerDay)));
+  /** Days a pressed bar has moved: the pointer's travel plus the scroll that happened since the press. */
+  const ganttMoveDelta = (clientX: number) => {
+    const initial = ganttPointerStart.current;
+    return initial ? Math.round((clientX - initial.x + (ganttScroller.current?.scrollLeft ?? 0) - initial.scroll) / gantt.pxPerDay) : 0;
+  };
+  const ganttEdgePreviewAt = (item: Item, edge: "start" | "due", timeline: HTMLElement, clientX: number) => {
     const started = ganttEdgeStart.current;
+    if (!started) return;
+    if (Math.abs(clientX - started.x) < 3 && ganttScroller.current?.scrollLeft === started.scroll) { clearGanttDrag(); return; }
+    showGanttDrag({ id: item.id, kind: edge, at: ganttEdgeDay(timeline, clientX) });
+  };
+  const ganttEdgePreview = (event: React.PointerEvent<HTMLSpanElement>, item: Item, edge: "start" | "due") => {
     const timeline = event.currentTarget.parentElement?.parentElement;
-    if (!started || !timeline) return;
-    if (Math.abs(event.clientX - started.x) < 3) { clearGanttDrag(); return; }
-    const bounds = timeline.getBoundingClientRect();
-    const day = Math.max(0, Math.min(gantt.days.length - 1, Math.floor((event.clientX - bounds.left) / bounds.width * gantt.days.length)));
-    showGanttDrag({ id: item.id, kind: edge, at: day });
+    if (!ganttEdgeStart.current || !timeline) return;
+    ganttEdgePreviewAt(item, edge, timeline, event.clientX);
+    feedGanttAutoScroll(event.clientX, () => ganttEdgePreviewAt(item, edge, timeline, ganttAutoScroll.current?.x ?? event.clientX));
+  };
+  const ganttMovePreviewAt = (item: Item, clientX: number) => {
+    const initial = ganttPointerStart.current;
+    if (!initial) return;
+    if (Math.abs(clientX - initial.x) < 3 && ganttScroller.current?.scrollLeft === initial.scroll) { clearGanttDrag(); return; }
+    showGanttDrag({ id: item.id, kind: "move", at: ganttMoveDelta(clientX) });
   };
   const ganttMovePreview = (event: React.PointerEvent<HTMLDivElement>, item: Item) => {
-    const initial = ganttPointerStart.current;
-    const timeline = event.currentTarget.parentElement;
-    if (!initial || !timeline) return;
-    if (Math.abs(event.clientX - initial.x) < 3) { clearGanttDrag(); return; }
-    const bounds = timeline.getBoundingClientRect();
-    showGanttDrag({ id: item.id, kind: "move", at: Math.round((event.clientX - initial.x) / bounds.width * gantt.days.length) });
+    if (!ganttPointerStart.current) return;
+    ganttMovePreviewAt(item, event.clientX);
+    feedGanttAutoScroll(event.clientX, () => ganttMovePreviewAt(item, ganttAutoScroll.current?.x ?? event.clientX));
   };
   /** The preview stays until the update answers, so the bar does not jump back to its old place while the request runs. */
   const ganttResize = (event: React.PointerEvent<HTMLSpanElement>, item: Item, edge: "start" | "due") => {
     const started = ganttEdgeStart.current;
     ganttEdgeStart.current = null;
-    if (!started || Math.abs(event.clientX - started.x) < 3) { clearGanttDrag(); return; }
+    stopGanttAutoScroll();
+    if (!started || (Math.abs(event.clientX - started.x) < 3 && ganttScroller.current?.scrollLeft === started.scroll)) { clearGanttDrag(); return; }
     const timeline = event.currentTarget.parentElement?.parentElement;
     if (!timeline) { clearGanttDrag(); return; }
-    const bounds = timeline.getBoundingClientRect();
-    const day = Math.max(0, Math.min(gantt.days.length - 1, Math.floor((event.clientX - bounds.left) / bounds.width * gantt.days.length)));
+    const day = ganttEdgeDay(timeline, event.clientX);
     const date = gantt.days[day]!;
     event.currentTarget.releasePointerCapture(event.pointerId);
     const saved = saveGanttPreview({ id: item.id, kind: edge, at: day });
@@ -360,14 +437,12 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
   };
   const ganttMove = (event: React.PointerEvent<HTMLDivElement>, item: Item) => {
     const initial = ganttPointerStart.current;
+    stopGanttAutoScroll();
     ganttPointerStart.current = null;
     // An edge handle's pointerup bubbles here with no press recorded: it must leave the edge's own preview alone.
     if (!initial) return;
-    if (Math.abs(event.clientX - initial.x) < 3) { clearGanttDrag(); return; }
-    const timeline = event.currentTarget.parentElement;
-    if (!timeline) { clearGanttDrag(); return; }
-    const bounds = timeline.getBoundingClientRect();
-    const delta = Math.round((event.clientX - initial.x) / bounds.width * gantt.days.length);
+    if (Math.abs(event.clientX - initial.x) < 3 && ganttScroller.current?.scrollLeft === initial.scroll) { clearGanttDrag(); return; }
+    const delta = Math.round((event.clientX - initial.x + (ganttScroller.current?.scrollLeft ?? 0) - initial.scroll) / gantt.pxPerDay);
     if (!delta) { clearGanttDrag(); return; }
     const shift = (value: string) => {
       const next = new Date(`${value.slice(0, 10)}T12:00:00`);
@@ -730,20 +805,35 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     </aside>
   </section>;
 
-  const ganttView = <section aria-label={t("layout.gantt")} data-testid="gantt-layout" data-gantt-start={gantt.start} data-gantt-days={gantt.days.length} className={`min-w-0 max-w-full rounded-xl border border-border bg-card p-2 ${ganttDrag ? "select-none" : ""}`}>
+  const ganttWidth = gantt.days.length * gantt.pxPerDay;
+  /** Month names, day numbers and weekend shading depend on the axis and zoom only, so a drag preview never rebuilds them. */
+  const ganttAxis = React.useMemo(() => {
+    const px = gantt.pxPerDay;
+    const monthName = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+    const weekStarts = new Set(gantt.weekStarts);
+    const everyDay = ganttZoom !== "quarter";
+    return {
+      months: gantt.months.map((month) => <div key={`${month.year}-${month.month}`} data-gantt-month={`${month.year}-${String(month.month + 1).padStart(2, "0")}`} className="shrink-0 border-l border-border text-13 font-medium text-foreground" style={{ width: month.days * px }}><span className="sticky left-[var(--gantt-label)] inline-block whitespace-nowrap px-2 py-1">{monthName.format(new Date(month.year, month.month, 1))}</span></div>),
+      days: gantt.days.map((date, index) => <div key={date} data-gantt-date={date} data-gantt-week-start={weekStarts.has(index) ? "true" : undefined} title={date} className={`shrink-0 whitespace-nowrap border-l border-border py-1.5 text-12 tabular-nums text-muted-foreground ${everyDay ? "text-center" : "pl-0.5 text-left"}`} style={{ width: px }}>{everyDay || weekStarts.has(index) ? Number(date.slice(-2)) : ""}</div>),
+      weekends: gantt.days.flatMap((date, index) => [0, 6].includes(new Date(`${date}T12:00:00`).getDay()) ? [<div key={date} aria-hidden className="absolute inset-y-0 bg-muted/50" style={{ left: index * px, width: px }} />] : []),
+    };
+  }, [gantt.days, gantt.months, gantt.weekStarts, gantt.pxPerDay, ganttZoom]);
+  const ganttView = <section aria-label={t("layout.gantt")} data-testid="gantt-layout" data-gantt-start={gantt.start} data-gantt-days={gantt.days.length} data-gantt-px={gantt.pxPerDay} className={`min-w-0 max-w-full rounded-xl border border-border bg-card p-2 ${ganttDrag ? "select-none" : ""}`}>
     <p className="m-0 border-b border-border px-3 py-2 text-12 text-muted-foreground md:hidden">{t("layout.gantt.scrollHint")}</p>
     <header className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2">
-      <div className="flex items-center gap-1"><Button type="button" aria-label={t("layout.gantt.previous")} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => shiftGanttAnchor(-1)}><ChevronLeft aria-hidden size={16} /></Button>
-        <h2 className="min-w-36 text-center text-14 font-medium">{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(ganttAnchor)}</h2>
-        <Button type="button" aria-label={t("layout.gantt.next")} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => shiftGanttAnchor(1)}><ChevronRight aria-hidden size={16} /></Button>
-        <Button type="button" className={todayClass} onClick={() => setGanttAnchor(new Date())}>{t("layout.calendar.today")}</Button></div>
+      <div className="flex items-center gap-1"><Button type="button" aria-label={t("layout.gantt.previous")} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => shiftGantt(-1)}><ChevronLeft aria-hidden size={16} /></Button>
+        <h2 data-testid="gantt-title" className="min-w-36 text-center text-14 font-medium">{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(new Date(ganttLeftMonth.year, ganttLeftMonth.month, 1))}</h2>
+        <Button type="button" aria-label={t("layout.gantt.next")} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground" onClick={() => shiftGantt(1)}><ChevronRight aria-hidden size={16} /></Button>
+        <Button type="button" className={todayClass} onClick={scrollGanttToday}>{t("layout.calendar.today")}</Button></div>
       <label className="flex items-center gap-2 text-13 font-medium text-foreground">{t("layout.gantt.zoom")}<select aria-label={t("layout.gantt.zoom")} className={selectClass} value={ganttZoom} onChange={(event) => setGanttZoom(event.target.value as GanttZoom)}>{(["week", "month", "quarter"] as const).map((zoom) => <option key={zoom} value={zoom}>{t(`layout.gantt.${zoom}`)}</option>)}</select></label>
     </header>
-    <div className="mt-2 overflow-x-auto rounded-lg border border-border [--gantt-label:9rem] md:[--gantt-label:12rem] xl:[--gantt-label:20rem]"><div style={{ minWidth: `calc(var(--gantt-label) + ${Math.max(gantt.days.length * 18, 580)}px)` }}>
-      <div className="grid grid-cols-[var(--gantt-label)_minmax(0,1fr)] border-b border-border bg-muted"><div className="px-3 py-2 text-13 font-medium text-muted-foreground">{t("layout.sheet.workItem")}</div><div className="grid" style={{ gridTemplateColumns: `repeat(${gantt.days.length}, minmax(0, 1fr))` }}>{gantt.days.map((date, index) => <div key={date} title={date} className="border-l border-border px-0.5 py-2 text-center text-12 tabular-nums text-muted-foreground">{index % (ganttZoom === "week" ? 1 : 7) === 0 ? Number(date.slice(-2)) : ""}</div>)}</div></div>
+    <div ref={attachGanttScroller} data-testid="gantt-scroll" onScroll={(event) => noteGanttScroll(event.currentTarget)} className="mt-2 overflow-x-auto rounded-lg border border-border [--gantt-label:9rem] md:[--gantt-label:12rem] xl:[--gantt-label:20rem]"><div style={{ width: `calc(var(--gantt-label) + ${ganttWidth}px)` }}>
+      <div className="flex border-b border-border bg-muted"><div data-gantt-label className="sticky left-0 z-40 w-[var(--gantt-label)] shrink-0 border-r border-border bg-muted px-3 py-2 text-13 font-medium text-muted-foreground">{t("layout.sheet.workItem")}</div>
+        <div className="shrink-0" style={{ width: ganttWidth }}><div className="flex border-b border-border">{ganttAxis.months}</div><div className="flex">{ganttAxis.days}</div></div></div>
       <div className="relative">
-        {gantt.today >= 0 && gantt.today < gantt.days.length && <div aria-label={t("layout.gantt.todayMarker")} data-testid="gantt-today" className="pointer-events-none absolute bottom-0 top-0 z-0 border-l border-dashed border-destructive" style={{ left: `calc(var(--gantt-label) + (100% - var(--gantt-label)) * ${gantt.today / gantt.days.length})` }} />}
-        {gantt.bars.map(({ item, left, width }) => {
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[var(--gantt-label)] z-0" style={{ width: ganttWidth }}>{ganttAxis.weekends}</div>
+        {gantt.today >= 0 && gantt.today < gantt.days.length && <div aria-label={t("layout.gantt.todayMarker")} data-testid="gantt-today" className="pointer-events-none absolute bottom-0 top-0 z-0 border-l border-dashed border-destructive" style={{ left: `calc(var(--gantt-label) + ${(gantt.today + 0.5) * gantt.pxPerDay}px)` }} />}
+        {gantt.bars.map(({ item, left, width, clippedStart, clippedEnd }) => {
           const drag = ganttDrag?.id === item.id ? ganttDrag : ganttSaving[item.id] ?? null;
           const end = left + width;
           const labelOnRight = end < gantt.days.length - 3;
@@ -756,18 +846,19 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
           const invalid = !oneSided && (drag?.kind === "start" ? drag.at > end - 1 : drag?.kind === "due" ? drag.at < left : false);
           const shownLeft = drag?.kind === "move" ? left + drag.at : oneSided ? drag!.at : drag?.kind === "start" ? Math.min(drag.at, end - 1) : left;
           const shownWidth = oneSided ? 1 : drag?.kind === "start" ? end - shownLeft : drag?.kind === "due" ? Math.max(1, drag.at - left + 1) : width;
-          return <div key={item.id} className="grid min-h-11 grid-cols-[var(--gantt-label)_minmax(0,1fr)] border-b border-border" data-testid={`gantt-row-${item.displayId}`}>
-          <Link to={paths.workItem(workspaceSlug, item.displayId)} onClick={openPeek(item.displayId)} className="thai-room truncate px-3 py-3 text-13 font-medium text-foreground">{item.title}</Link>
+          const px = gantt.pxPerDay;
+          const pressed = (event: React.PointerEvent<HTMLElement>) => ({ x: event.clientX, scroll: ganttScroller.current?.scrollLeft ?? 0 });
+          return <div key={item.id} className="grid min-h-11 border-b border-border" style={{ gridTemplateColumns: `var(--gantt-label) ${ganttWidth}px` }} data-testid={`gantt-row-${item.displayId}`}>
+          <Link to={paths.workItem(workspaceSlug, item.displayId)} onClick={openPeek(item.displayId)} className="thai-room sticky left-0 z-40 truncate border-r border-border bg-card px-3 py-3 text-13 font-medium text-foreground">{item.title}</Link>
           <div className="relative">
-            {gantt.days.map((date, index) => <div key={date} data-gantt-date={date} data-testid={`gantt-drop-${date}`} className={`absolute inset-y-0 ${[0, 6].includes(new Date(`${date}T12:00:00`).getDay()) ? "bg-muted/50" : ""}`} style={{ left: `${index / gantt.days.length * 100}%`, width: `${100 / gantt.days.length}%` }} />)}
-            {drag && <div aria-hidden data-testid="gantt-origin" className="pointer-events-none absolute top-2 h-7 rounded border border-dashed border-ring" style={{ left: `${left / gantt.days.length * 100}%`, width: `${Math.max(width / gantt.days.length * 100, 1.2)}%` }} />}
-            <div onPointerDown={canWrite ? (event) => { if (ganttSaving[item.id] || (event.target as HTMLElement).closest("[data-gantt-edge]")) return; event.currentTarget.setPointerCapture(event.pointerId); ganttPointerStart.current = { x: event.clientX }; } : undefined} onPointerMove={canWrite ? (event) => ganttMovePreview(event, item) : undefined} onPointerUp={canWrite ? (event) => ganttMove(event, item) : undefined} onPointerCancel={() => { ganttPointerStart.current = null; ganttEdgeStart.current = null; setGanttDrag(null); }} onDragStart={(event) => event.preventDefault()} className={`absolute top-2 z-10 h-5 select-none rounded-sm border border-primary/20 ${barTone} ${canWrite ? "cursor-grab active:cursor-grabbing" : ""} ${drag ? `z-30 shadow-xl ring-2 ${invalid ? "ring-destructive" : "ring-ring"}` : "shadow-sm"}`} style={{ left: `${shownLeft / gantt.days.length * 100}%`, width: `${Math.max(shownWidth / gantt.days.length * 100, 1.2)}%` }} data-testid={`gantt-bar-${item.displayId}`}>
-              {canWrite && !startClipped(item) && <span data-gantt-edge role="button" tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight" aria-label={`${t("layout.gantt.resizeStart")} ${item.displayId}`} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); void ganttResizeByKeyboard(item, "start", event.key === "ArrowLeft" ? -1 : 1); }} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); if (ganttSaving[item.id]) return; event.currentTarget.setPointerCapture(event.pointerId); ganttEdgeStart.current = { x: event.clientX }; }} onPointerMove={(event) => ganttEdgePreview(event, item, "start")} onPointerUp={(event) => ganttResize(event, item, "start")} className="absolute inset-y-0 left-0 z-20 w-1 cursor-ew-resize rounded-l bg-primary" />}
-              {startClipped(item) && <span aria-hidden data-gantt-overflow="start" className="pointer-events-none absolute inset-y-0 left-0 z-20 flex w-4 items-center justify-center rounded-l-sm bg-card/90 text-muted-foreground"><ChevronLeft size={12} /></span>}
-              {dueClipped(item) && <span aria-hidden data-gantt-overflow="due" className="pointer-events-none absolute inset-y-0 right-0 z-20 flex w-4 items-center justify-center rounded-r-sm bg-card/90 text-muted-foreground"><ChevronRight size={12} /></span>}
-              {canWrite && !dueClipped(item) && <span data-gantt-edge role="button" tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight" aria-label={`${t("layout.gantt.resizeDue")} ${item.displayId}`} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); void ganttResizeByKeyboard(item, "due", event.key === "ArrowLeft" ? -1 : 1); }} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); if (ganttSaving[item.id]) return; event.currentTarget.setPointerCapture(event.pointerId); ganttEdgeStart.current = { x: event.clientX }; }} onPointerMove={(event) => ganttEdgePreview(event, item, "due")} onPointerUp={(event) => ganttResize(event, item, "due")} className="absolute inset-y-0 right-0 z-20 w-1 cursor-ew-resize rounded-r bg-primary" />}
+            {drag && <div aria-hidden data-testid="gantt-origin" className="pointer-events-none absolute top-2 h-7 rounded border border-dashed border-ring" style={{ left: left * px, width: Math.max(width * px, 8) }} />}
+            <div onPointerDown={canWrite ? (event) => { if (ganttSaving[item.id] || (event.target as HTMLElement).closest("[data-gantt-edge]")) return; event.currentTarget.setPointerCapture(event.pointerId); ganttPointerStart.current = pressed(event); } : undefined} onPointerMove={canWrite ? (event) => ganttMovePreview(event, item) : undefined} onPointerUp={canWrite ? (event) => ganttMove(event, item) : undefined} onPointerCancel={() => { ganttPointerStart.current = null; ganttEdgeStart.current = null; clearGanttDrag(); }} onDragStart={(event) => event.preventDefault()} className={`absolute top-2 z-10 h-5 select-none rounded-sm border border-primary/20 ${barTone} ${canWrite ? "cursor-grab active:cursor-grabbing" : ""} ${drag ? `z-30 shadow-xl ring-2 ${invalid ? "ring-destructive" : "ring-ring"}` : "shadow-sm"}`} style={{ left: shownLeft * px, width: Math.max(shownWidth * px, 8) }} data-testid={`gantt-bar-${item.displayId}`}>
+              {canWrite && !clippedStart && <span data-gantt-edge role="button" tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight" aria-label={`${t("layout.gantt.resizeStart")} ${item.displayId}`} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); void ganttResizeByKeyboard(item, "start", event.key === "ArrowLeft" ? -1 : 1); }} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); if (ganttSaving[item.id]) return; event.currentTarget.setPointerCapture(event.pointerId); ganttEdgeStart.current = pressed(event); }} onPointerMove={(event) => ganttEdgePreview(event, item, "start")} onPointerUp={(event) => ganttResize(event, item, "start")} onPointerCancel={() => { ganttEdgeStart.current = null; clearGanttDrag(); }} className="absolute inset-y-0 left-0 z-20 w-1 cursor-ew-resize rounded-l bg-primary" />}
+              {clippedStart && <span aria-hidden data-gantt-overflow="start" className="pointer-events-none absolute inset-y-0 left-0 z-20 flex w-4 items-center justify-center rounded-l-sm bg-card/90 text-muted-foreground"><ChevronLeft size={12} /></span>}
+              {clippedEnd && <span aria-hidden data-gantt-overflow="due" className="pointer-events-none absolute inset-y-0 right-0 z-20 flex w-4 items-center justify-center rounded-r-sm bg-card/90 text-muted-foreground"><ChevronRight size={12} /></span>}
+              {canWrite && !clippedEnd && <span data-gantt-edge role="button" tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight" aria-label={`${t("layout.gantt.resizeDue")} ${item.displayId}`} onKeyDown={(event) => { if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return; event.preventDefault(); void ganttResizeByKeyboard(item, "due", event.key === "ArrowLeft" ? -1 : 1); }} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); if (ganttSaving[item.id]) return; event.currentTarget.setPointerCapture(event.pointerId); ganttEdgeStart.current = pressed(event); }} onPointerMove={(event) => ganttEdgePreview(event, item, "due")} onPointerUp={(event) => ganttResize(event, item, "due")} onPointerCancel={() => { ganttEdgeStart.current = null; clearGanttDrag(); }} className="absolute inset-y-0 right-0 z-20 w-1 cursor-ew-resize rounded-r bg-primary" />}
             </div>
-            {(labelOnRight || labelOnLeft) && <span data-testid={`gantt-label-${item.displayId}`} className="pointer-events-none absolute top-2 z-20 h-5 w-14 thai-room truncate bg-card px-1 text-12 leading-5 text-foreground" style={{ left: `${(labelOnRight ? end : left - 3) / gantt.days.length * 100}%`, textAlign: labelOnRight ? "left" : "right" }}>{item.displayId}</span>}
+            {(labelOnRight || labelOnLeft) && <span data-testid={`gantt-label-${item.displayId}`} className="pointer-events-none absolute top-2 z-20 h-5 w-14 thai-room truncate bg-card px-1 text-12 leading-5 text-foreground" style={{ left: labelOnRight ? end * px : left * px - 56, textAlign: labelOnRight ? "left" : "right" }}>{item.displayId}</span>}
           </div>
         </div>; })}
       </div>

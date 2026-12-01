@@ -90,6 +90,31 @@ test.concurrent("streams an answer using Read actions, persists the chat with us
   });
 });
 
+test.concurrent("chat asks both providers for input caching and stores the cache tokens the model reports", async () => {
+  await withRollback(db, async (transaction) => {
+    const cached = { inputTokens: { total: 100, noCache: 10, cacheRead: 80, cacheWrite: 10 }, outputTokens: { total: 5, text: 5, reasoning: 0 } };
+    const model = new MockLanguageModelV4({ doStream: async () => stream([
+      { type: "stream-start", warnings: [] }, { type: "text-start", id: "t1" },
+      { type: "text-delta", id: "t1", delta: "answer" }, { type: "text-end", id: "t1" },
+      { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage: cached },
+    ]) });
+    const app = createApp(undefined, transaction, undefined, model, undefined, undefined, undefined, undefined, undefined, undefined, { ai: true });
+    const call = async (path: string, body: unknown, cookie?: string) => app.handle(new Request(`http://localhost${path}`, {
+      method: "POST", headers: { "content-type": "application/json", ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
+    }));
+    const cookie = (await call("/api/auth/sign-up/email", { name: "Alice", email: `${crypto.randomUUID()}@example.test`, password: "a-secure-password" })).headers.get("set-cookie")!.split(";")[0]!;
+    const workspace = await (await call("/actions/create_workspace", { name: "Team", slug: `t-${crypto.randomUUID()}` }, cookie)).json() as { id: string };
+    const chatId = crypto.randomUUID();
+    const response = await call("/api/ai/chat", { id: chatId, workspaceId: workspace.id, messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Hello" }] }] }, cookie);
+    expect(response.status).toBe(200);
+    await response.text();
+    // Anthropic needs an explicit breakpoint; OpenAI caches by prefix and is routed by the key.
+    expect(model.doStreamCalls[0]!.providerOptions).toMatchObject({ anthropic: { cacheControl: { type: "ephemeral" } }, openai: { promptCacheKey: chatId } });
+    const row = (await transaction.execute(sql`select input_tokens, cache_read_tokens, cache_write_tokens from ai_messages where chat_id = ${chatId} and role = 'assistant'`))[0] as { input_tokens: number; cache_read_tokens: number; cache_write_tokens: number };
+    expect(row).toEqual({ input_tokens: 100, cache_read_tokens: 80, cache_write_tokens: 10 });
+  });
+});
+
 test.concurrent("chat applies an authorized Skill to the model but stores only its reference", async () => {
   await withRollback(db, async (transaction) => {
     const model = new MockLanguageModelV4({ doStream: async () => stream([

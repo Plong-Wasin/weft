@@ -598,6 +598,9 @@ export const aiMessages = pgTable("ai_messages", {
   inputTokens: integer("input_tokens"),
   outputTokens: integer("output_tokens"),
   totalTokens: integer("total_tokens"),
+  /** Part of `inputTokens` the provider served from its prompt cache, and the part it wrote to it. Null when the provider did not report them. */
+  cacheReadTokens: integer("cache_read_tokens"),
+  cacheWriteTokens: integer("cache_write_tokens"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index().on(table.chatId, table.seq)]);
 

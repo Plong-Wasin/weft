@@ -16,8 +16,8 @@ test("tool search is available for openai and anthropic unless AI_TOOL_SEARCH is
 test("only models that support tool search get it", () => {
   for (const model of ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-5-5", "claude-fable-5-2"]) expect(toolSearchSupported("anthropic", model)).toBe(true);
   for (const model of ["claude-sonnet-4-0", "claude-opus-4-1", "claude-3-5-sonnet-latest", "my-proxy-model"]) expect(toolSearchSupported("anthropic", model)).toBe(false);
-  for (const model of ["gpt-5.4", "gpt-5.5-mini", "gpt-6-luna", "gpt-10"]) expect(toolSearchSupported("openai", model)).toBe(true);
-  for (const model of ["gpt-5", "gpt-5.2", "gpt-4o", "o3"]) expect(toolSearchSupported("openai", model)).toBe(false);
+  for (const model of ["gpt-5.4", "gpt-5.4-mini", "gpt-5.5-mini", "gpt-6-luna", "gpt-10"]) expect(toolSearchSupported("openai", model)).toBe(true);
+  for (const model of ["gpt-5", "gpt-5.2", "gpt-4o", "o3", "gpt-5.4-nano", "gpt-35-turbo", "gpt-35-turbo-16k", "gpt-5.05"]) expect(toolSearchSupported("openai", model)).toBe(false);
 });
 
 test("the prompt tells Ask mode to search only for reads, and Build mode for writes too", () => {
@@ -30,6 +30,7 @@ test("a keyed server on an unsupported model gets a startup warning, a supported
   expect(startupWarnings({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k", AI_MODEL: "claude-sonnet-4-0" })).toEqual([expect.stringContaining("tool search")]);
   expect(startupWarnings({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k", AI_MODEL: "claude-sonnet-4-0", AI_TOOL_SEARCH: "off" })).toEqual([]);
   expect(startupWarnings({ OPENAI_API_KEY: "k" })).toEqual([]);
+  expect(startupWarnings({ AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "k", AI_MODEL: "claude-sonnet-4-0", WEFT_AI_ENABLED: "false" })).toEqual([]);
 });
 
 test("every core tool exists, stays loaded, and the rest are deferred behind tool_search", () => {
@@ -45,6 +46,11 @@ test("every core tool exists, stays loaded, and the rest are deferred behind too
 test("an openai chat defers under the openai key", () => {
   const wrapped = withToolSearch(tools(), { AI_PROVIDER: "openai", OPENAI_API_KEY: "test-key" }) as Record<string, { providerOptions?: Record<string, { deferLoading?: boolean }> }>;
   expect(wrapped.create_wiki_page!.providerOptions?.openai?.deferLoading).toBe(true);
+});
+
+test("a tool that already carries provider options keeps them", () => {
+  const wrapped = withToolSearch({ x: { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } } }, env) as Record<string, { providerOptions: { anthropic: Record<string, unknown> } }>;
+  expect(wrapped.x!.providerOptions.anthropic).toEqual({ cacheControl: { type: "ephemeral" }, deferLoading: true });
 });
 
 test("web search stays loaded", () => {

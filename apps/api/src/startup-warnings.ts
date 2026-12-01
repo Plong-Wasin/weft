@@ -10,7 +10,7 @@ export function startupWarnings(env: Record<string, string | undefined>): string
   const provider = (env.AI_PROVIDER ?? DEFAULT_PROVIDER).toLowerCase();
   const model = env.AI_MODEL ?? DEFAULT_MODEL;
   const keyed = provider === "openai" ? env.OPENAI_API_KEY?.trim() : provider === "anthropic" ? env.ANTHROPIC_API_KEY?.trim() : "";
-  if (keyed && env.AI_TOOL_SEARCH?.trim().toLowerCase() !== "off" && !toolSearchSupported(provider, model)) {
+  if (keyed && env.WEFT_AI_ENABLED !== "false" && env.AI_TOOL_SEARCH?.trim().toLowerCase() !== "off" && !toolSearchSupported(provider, model)) {
     warnings.push(`AI_MODEL ${model} cannot use provider tool search (it needs Claude 4.5 or later, or GPT-5.4 or later): the AI chat sends every tool schema on every step, about 24k input tokens each. Choose a newer model.`);
   }
   return warnings;

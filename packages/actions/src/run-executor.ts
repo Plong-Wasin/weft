@@ -14,6 +14,8 @@ import { queueRunResultEmail } from "./email-digest";
 import { emitRunFinished } from "./outbound-webhooks";
 
 export interface RunModelRequest {
+  /** The Run asking: a provider that routes by cache key keeps its steps on one cache. */
+  runId: string;
   system: string;
   messages: RunModelMessage[];
   tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
@@ -22,7 +24,8 @@ export interface RunModelRequest {
 export interface RunModelResponse {
   text: string | null;
   toolCalls: Array<{ id: string; name: string; input: unknown }>;
-  usage: { inputTokens: number; outputTokens: number };
+  /** `inputTokens` counts the plain (uncached) input only: cache reads and writes are priced on their own and kept apart, as on the Run. */
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number };
 }
 
 /** A model step that failed because the provider could not be reached. Runs that fail this way are retried automatically; any other model error is not. */
@@ -164,7 +167,7 @@ export async function executeRun(db: Database, runId: string, options: ExecuteRu
   const modeRule = autopilot ? "This Agent is in Autopilot mode: enabled Write actions apply immediately." : "This Agent is in Confirmation mode: enabled Write actions need the Originator's Confirmation before they run.";
   const system = `${agent.instructions.trim()}${skillGuide}\n\n${modeRule}\n${systemRules}`.trim();
   const request = (rows: Array<typeof runMessages.$inferSelect>): RunModelRequest => ({
-    system, messages: [prompt, ...buildModelMessages(rows)],
+    runId: run.id, system, messages: [prompt, ...buildModelMessages(rows)],
     tools: tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
   });
 
@@ -208,7 +211,8 @@ export async function executeRun(db: Database, runId: string, options: ExecuteRu
       const tx = transaction as unknown as Database;
       const [current] = await tx.select({ status: runs.status }).from(runs).where(eq(runs.id, run.id)).for("update");
       const [updated] = await tx.update(runs).set({
-        inputTokens: sql`${runs.inputTokens} + ${response.usage.inputTokens}`, outputTokens: sql`${runs.outputTokens} + ${response.usage.outputTokens}`, usageReported: true,
+        inputTokens: sql`${runs.inputTokens} + ${response.usage.inputTokens}`, outputTokens: sql`${runs.outputTokens} + ${response.usage.outputTokens}`,
+        cacheReadTokens: sql`${runs.cacheReadTokens} + ${response.usage.cacheReadTokens ?? 0}`, cacheCreationTokens: sql`${runs.cacheCreationTokens} + ${response.usage.cacheCreationTokens ?? 0}`, usageReported: true,
       }).where(eq(runs.id, run.id)).returning({ input: runs.inputTokens, output: runs.outputTokens });
       if (current?.status === "stopping") { await settleCancelled(tx, run.id); return null; }
       return updated;

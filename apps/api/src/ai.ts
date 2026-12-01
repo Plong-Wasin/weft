@@ -505,6 +505,9 @@ export function registerAiRoutes(app: Elysia<any, any, any, any, any, any, any>,
         });
         return result.toUIMessageStreamResponse({
           sendSources: true,
+          // How much of the input the provider served from its cache: the reader shows it, and the stored message tells it again on reload.
+          messageMetadata: ({ part }) => part.type === "finish" && part.totalUsage.inputTokens !== undefined
+            ? { usage: { inputTokens: part.totalUsage.inputTokens, cacheReadTokens: part.totalUsage.inputTokenDetails.cacheReadTokens ?? 0, cacheWriteTokens: part.totalUsage.inputTokenDetails.cacheWriteTokens ?? 0 } } : undefined,
           // Without this the provider's error is swallowed: the reader sees "could not answer" and the operator has nothing to read.
           onError: (error) => { console.error("AI chat failed", { chatId: chat.id, mode, continuation }, error); return "An error occurred."; },
           // The stored message, not the model-facing history: the saved answer keeps each proposal card exactly as it was first returned.

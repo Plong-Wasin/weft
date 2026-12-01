@@ -107,7 +107,10 @@ test.concurrent("chat asks both providers for input caching and stores the cache
     const chatId = crypto.randomUUID();
     const response = await call("/api/ai/chat", { id: chatId, workspaceId: workspace.id, messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "Hello" }] }] }, cookie);
     expect(response.status).toBe(200);
-    await response.text();
+    // The stream tells the reader how much of the input came from the cache, and a reloaded chat tells it again.
+    expect(await response.text()).toContain('"usage":{"inputTokens":100,"cacheReadTokens":80,"cacheWriteTokens":10}');
+    const reloaded = await (await call("/api/ai/chats/get", { chatId }, cookie)).json() as { messages: Array<{ role: string; metadata?: unknown }> };
+    expect(reloaded.messages.map((message) => message.metadata)).toEqual([undefined, { usage: { inputTokens: 100, cacheReadTokens: 80, cacheWriteTokens: 10 } }]);
     // Anthropic needs an explicit breakpoint; OpenAI caches by prefix and is routed by the key.
     expect(model.doStreamCalls[0]!.providerOptions).toMatchObject({ anthropic: { cacheControl: { type: "ephemeral" } }, openai: { promptCacheKey: chatId } });
     const row = (await transaction.execute(sql`select input_tokens, cache_read_tokens, cache_write_tokens from ai_messages where chat_id = ${chatId} and role = 'assistant'`))[0] as { input_tokens: number; cache_read_tokens: number; cache_write_tokens: number };

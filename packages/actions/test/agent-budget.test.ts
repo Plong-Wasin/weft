@@ -33,6 +33,16 @@ async function setup(transaction: Database, monthlyTokenBudget: number | null) {
 const reload = async (transaction: Database, runId: string) => (await transaction.select().from(runs).where(eq(runs.id, runId)))[0]!;
 const lastMonth = () => new Date(monthStart().getTime() - 24 * 3600 * 1000);
 
+test.concurrent("a model step that reports cache tokens adds them to the Run, apart from its plain input tokens", async () => {
+  await withRollback(db, async (transaction) => {
+    const s = await setup(transaction, null);
+    const run = await s.assign("Cached");
+    const model: RunModel = { step: async () => ({ text: "Done.", toolCalls: [], usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 80, cacheCreationTokens: 7 } }) };
+    await handleAgentRunJob(transaction, { runId: run.id }, { model });
+    expect(await reload(transaction, run.id)).toMatchObject({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 80, cacheCreationTokens: 7 });
+  });
+});
+
 test.concurrent("usage accumulates per Agent per calendar month from Run token counts and admins see it against the budget", async () => {
   await withRollback(db, async (transaction) => {
     const s = await setup(transaction, 1000);

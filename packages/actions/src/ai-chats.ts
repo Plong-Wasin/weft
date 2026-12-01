@@ -13,10 +13,15 @@ import { writeDecision } from "./write-gate";
 import { publishSignal, resolveSignalScope } from "./realtime";
 import { wrapRetrieved } from "./retrieved-data";
 
+/** What an answer cost on the input side: `cacheReadTokens` and `cacheWriteTokens` are part of `inputTokens`. */
+export interface MessageUsage { inputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   parts: unknown[];
+  /** Set on an assistant message whose provider reported its input tokens. */
+  metadata?: { usage: MessageUsage };
 }
 
 export type ChatMode = "ask" | "build" | "autopilot";
@@ -54,8 +59,11 @@ export function createChatStore(db: Database) {
     async getChat(userId: string, chatId: string) {
       const [chat] = await db.select().from(aiChats).where(and(eq(aiChats.id, chatId), eq(aiChats.userId, userId)));
       if (!chat) return null;
-      const messages = await db.select({ id: aiMessages.id, role: aiMessages.role, parts: aiMessages.parts }).from(aiMessages)
+      const rows = await db.select({ id: aiMessages.id, role: aiMessages.role, parts: aiMessages.parts, inputTokens: aiMessages.inputTokens, cacheReadTokens: aiMessages.cacheReadTokens, cacheWriteTokens: aiMessages.cacheWriteTokens }).from(aiMessages)
         .where(eq(aiMessages.chatId, chatId)).orderBy(asc(aiMessages.seq));
+      const messages = rows.map(({ inputTokens, cacheReadTokens, cacheWriteTokens, ...message }) => ({
+        ...message, ...(inputTokens === null ? {} : { metadata: { usage: { inputTokens, cacheReadTokens: cacheReadTokens ?? 0, cacheWriteTokens: cacheWriteTokens ?? 0 } } }),
+      }));
       return { id: chat.id, workspaceId: chat.workspaceId, title: chat.title, mode: (isChatMode(chat.mode) ? chat.mode : "build") as ChatMode, messages: messages as ChatMessage[] };
     },
     /** Renames the chat; false when it is not `userId`'s. Does not touch updatedAt, so recents keep their order. */

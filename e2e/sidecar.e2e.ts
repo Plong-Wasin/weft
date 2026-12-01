@@ -54,6 +54,10 @@ try {
   await chats.saveMessage(old.id, { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: "Question from the AI page" }] });
   await chats.saveMessage(old.id, { id: crypto.randomUUID(), role: "assistant", parts: [{ type: "text", text: "Answer from the AI page" }] });
 
+  // A title far wider than the 256px history menu, with Thai and an unbroken run: the row must stay one line, start-aligned, with an ellipsis.
+  const longTitle = `ตรวจสอบ cycle module ที่สร้างใน 2 วันนี้หน่อย https://example.test/ai/25932b08-08a9-49dc-b2f1-aaaaaaaaaaaa`;
+  await chats.upsertChat({ id: crypto.randomUUID(), workspaceId, userId, title: longTitle });
+
   // Canned answer; records every request body the web app sends.
   const sent: Array<{ mode?: string; context?: { type: string; id: string; title: string }; messages: Array<{ parts: Array<{ text?: string }> }> }> = [];
   await page.route(`${api}/api/ai/chat`, async (route) => {
@@ -118,6 +122,20 @@ try {
   // Same chat and history as the AI page: the chat shows up in Recents there.
   await panel.getByRole("button", { name: translate("sidecar.history") }).click();
   // The dropdown renders in a body portal, outside the sidecar.
+  await page.getByRole("menuitem", { name: "Earlier AI page chat" }).waitFor();
+  const rows = await page.getByRole("menuitem").evaluateAll((nodes) => nodes.map((node) => {
+    const row = node as HTMLElement;
+    const label = row.querySelector("[data-history-title]") as HTMLElement | null;
+    const box = row.getBoundingClientRect();
+    const style = getComputedStyle(row);
+    return { text: row.textContent ?? "", border: style.borderTopWidth, background: style.backgroundColor, titleLeft: label ? label.getBoundingClientRect().left - box.left : -1, ellipsis: label ? getComputedStyle(label).textOverflow : "", clipped: label ? label.scrollWidth > label.clientWidth : false, overflowsRow: label ? label.getBoundingClientRect().right > box.right + 0.5 : true };
+  }));
+  const longRow = rows.find((row) => row.text.includes("https://example.test"));
+  check(rows.length >= 2 && !!longRow, `history rows missing: ${JSON.stringify(rows)}`);
+  check(rows.every((row) => row.border === "0px" && /^(transparent|rgba\(0, 0, 0, 0\)|\w+\(.* \/ 0\))$/.test(row.background)), `history rows must have no border or fill: ${JSON.stringify(rows.map((row) => [row.border, row.background]))}`);
+  check(rows.every((row) => row.titleLeft >= 0 && row.titleLeft <= 16 && !row.overflowsRow), `history titles must start at the row's left padding and stay inside the row: ${JSON.stringify(rows.map((row) => [row.titleLeft, row.overflowsRow]))}`);
+  check(longRow!.ellipsis === "ellipsis" && longRow!.clipped, `a long history title must end in an ellipsis: ${JSON.stringify(longRow)}`);
+  await saveShot(page, { path: `${shots}/sidecar-history-menu.png` });
   await page.getByRole("menuitem", { name: "Earlier AI page chat" }).click();
   await panel.getByText("Answer from the AI page").waitFor();
   await saveShot(page, { path: `${shots}/sidecar-wiki-1440.png` });

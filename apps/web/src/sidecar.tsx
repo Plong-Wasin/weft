@@ -125,7 +125,10 @@ function SidecarPanel({ workspace, userId, open, context, onClose }: { workspace
       <Tooltip><TooltipTrigger render={<Button variant="ghost" type="button" className={headerButton} aria-label={translate("ai.new")} onClick={() => { setChat(freshChat()); setStarted(false); }}><SquarePen aria-hidden size={15} /></Button>} /><TooltipContent>{translate("ai.new")}</TooltipContent></Tooltip>
       <Popover label={translate("sidecar.history")} align="right" trigger={<History aria-hidden size={15} />} className="p-1.5" panelClassName="max-h-72 w-64 overflow-y-auto">
         {(close) => recents.length === 0 ? <p className="m-0 px-2.5 py-1.5 text-[14px] text-muted-foreground">{translate("sidecar.noHistory")}</p>
-          : recents.map((recent) => <Button key={recent.id} type="button" role="menuitem" className={`${menuItemClass} thai-room truncate`} onClick={() => { close(); void pick(recent.id); }}>{recent.title}</Button>)}
+          : recents.map((recent) => <Button key={recent.id} type="button" role="menuitem" title={recent.title} className={`${menuItemClass} justify-start border-0 bg-transparent font-normal shadow-none`} onClick={() => { close(); void pick(recent.id); }}>
+            {/* `truncate` on the flex button clips both ends of the text; the ellipsis belongs on a block child that can shrink. */}
+            <span data-history-title className="thai-room min-w-0 flex-1 truncate text-left">{recent.title}</span>
+          </Button>)}
       </Popover>
       {started && <Tooltip><TooltipTrigger render={<Link to={paths.aiChat(workspace.slug, chat.id)} onClick={onClose} className={headerButton} aria-label={translate("sidecar.openPage")}><Maximize2 aria-hidden size={15} /></Link>} /><TooltipContent>{translate("sidecar.openPage")}</TooltipContent></Tooltip>}
       <Tooltip><TooltipTrigger render={<Button variant="ghost" type="button" className={headerButton} aria-label={translate("sidecar.close")} onClick={onClose}><X aria-hidden size={16} /></Button>} /><TooltipContent>{translate("sidecar.close")}</TooltipContent></Tooltip>

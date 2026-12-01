@@ -126,7 +126,9 @@ test.concurrent("a provider failure returns a generic error with no provider det
 test.concurrent("status reports provider, model, and key presence to any member, and never the key", async () => {
   await withRollback(db, async (tx) => {
     const secret = "sk-super-secret-value";
-    const app = (env: Record<string, string>) => createApp(undefined, tx, undefined, textModel(), undefined, { aiEnv: env }, undefined, undefined, undefined, undefined, { ai: true });
+    // The app merges its env over process.env, so a real provider key in the shell must not leak into what this test calls missing.
+    const noAmbientAi = { AI_PROVIDER: undefined, AI_MODEL: undefined, AI_WEB_SEARCH: undefined, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined };
+    const app = (env: Record<string, string>) => createApp(undefined, tx, undefined, textModel(), undefined, { aiEnv: { ...noAmbientAi, ...env } }, undefined, undefined, undefined, undefined, { ai: true });
     const env = { AI_PROVIDER: "anthropic", AI_MODEL: "claude-test", ANTHROPIC_API_KEY: secret, OPENAI_API_KEY: "sk-other-secret" };
     const configured = app(env);
     const call = (target: typeof configured, path: string, body: unknown, cookie?: string) => target.handle(new Request(`http://localhost${path}`, {

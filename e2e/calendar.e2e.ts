@@ -3,6 +3,7 @@ import { check, createSignedInContext, launchBrowser, startApi, startWeb, waitFo
 import { eq } from "drizzle-orm";
 import { createDatabase, workspaces } from "../packages/db/src";
 import { translate } from "../packages/shared/src";
+import { saveShot } from "./shots";
 
 const apiPort = Number(Bun.env.E2E_API_PORT ?? 3127);
 const webPort = Number(Bun.env.E2E_WEB_PORT ?? 5227);
@@ -179,6 +180,12 @@ try {
   check(await todayInView(), "Gantt Today did not scroll today into view");
   await gantt.getByRole("link", { name: "Unscheduled", exact: true }).waitFor();
   check(new URL(page.url()).searchParams.get("layout") === "gantt", "saved Gantt View did not retain its layout URL");
+  await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("quarter");
+  await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
+  await saveShot(gantt, { path: ".local/shots/gantt-zoom/quarter-1440x900.png" });
+  await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("week");
+  await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
+  await saveShot(gantt, { path: ".local/shots/gantt-zoom/week-1440x900.png" });
   await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("quarter");
   await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
   const dropAt = async (date: string) => {

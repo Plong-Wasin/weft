@@ -157,6 +157,7 @@ try {
   const dialog = page.getByRole("dialog");
   // The shared Dialog: Tab stays inside, the page behind does not scroll, Escape closes, focus returns to the opener.
   await dialog.waitFor();
+  await saveShot(page, { path: ".local/shots/dialogs/api-token-dialog.png" });
   check(await page.evaluate(() => getComputedStyle(document.body).overflow === "hidden" || getComputedStyle(document.documentElement).overflow === "hidden" || document.body.hasAttribute("data-base-ui-scroll-locked") || document.documentElement.hasAttribute("data-base-ui-scroll-locked")), "the page behind the token dialog still scrolls");
   // One full Tab cycle, including the wrap from the last control to the first (Base UI focus guards), never reaches the page behind.
   const trail: string[] = []; for (let i = 0; i < 9; i += 1) { await page.keyboard.press("Tab"); await page.waitForTimeout(80); trail.push(await page.evaluate(() => { const a = document.activeElement; return `${a?.tagName}${a?.getAttribute("data-base-ui-focus-guard") !== null ? "[guard:" + a?.getAttribute("data-type") + "]" : ""}${a?.closest("#root") ? "[ROOT]" : ""} ${(a?.textContent ?? "").slice(0, 12)}`; })); } check(!trail.some((entry) => entry.includes("[ROOT]")), "Tab left the token dialog");

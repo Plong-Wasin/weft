@@ -593,7 +593,7 @@ function DetailsPanelFrame({ wide, onDismiss, children }: { wide: boolean; onDis
   return <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) onDismiss(); }}>
     <DialogPortal>
       <DialogOverlay />
-      <DialogPrimitive.Popup aria-label={translate("wiki.details")} finalFocus={() => (opener?.isConnected ? opener : true)} className="fixed inset-y-0 right-0 z-50 outline-none">{children}</DialogPrimitive.Popup>
+      <DialogPrimitive.Popup data-slot="dialog-content" aria-label={translate("wiki.details")} finalFocus={() => (opener?.isConnected ? opener : true)} className="fixed inset-y-0 right-0 z-50 outline-none">{children}</DialogPrimitive.Popup>
     </DialogPortal>
   </DialogPrimitive.Root>;
 }

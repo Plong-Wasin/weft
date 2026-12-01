@@ -290,6 +290,8 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     setItems((rows) => rows.map((row) => row.id === id ? { ...row, ...result.data } : row));
   };
   const gantt = React.useMemo(() => ganttPlacement(items, ganttAnchor, ganttZoom, new Date(), weekStart), [items, ganttAnchor, ganttZoom, weekStart]);
+  /** The axis (days, months, week starts) depends on anchor, zoom and week start only, so an items change (a drag save) does not rebuild it. */
+  const ganttShape = React.useMemo(() => ganttPlacement([], ganttAnchor, ganttZoom, new Date(), weekStart), [ganttAnchor, ganttZoom, weekStart]);
   const ganttScroller = React.useRef<HTMLDivElement | null>(null);
   /** Index of the leftmost visible day, kept in a ref so a scroll that stays in one month re-renders nothing. */
   const ganttLeftIndex = React.useRef(0);
@@ -340,6 +342,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     if (ganttAutoScroll.current) cancelAnimationFrame(ganttAutoScroll.current.frame);
     ganttAutoScroll.current = null;
   };
+  React.useEffect(() => () => stopGanttAutoScroll(), []);
   const feedGanttAutoScroll = (clientX: number, refresh: () => void) => {
     const scroller = ganttScroller.current;
     if (!scroller) return;
@@ -388,7 +391,8 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
     const timeline = event.currentTarget.parentElement?.parentElement;
     if (!ganttEdgeStart.current || !timeline) return;
     ganttEdgePreviewAt(item, edge, timeline, event.clientX);
-    feedGanttAutoScroll(event.clientX, () => ganttEdgePreviewAt(item, edge, timeline, ganttAutoScroll.current?.x ?? event.clientX));
+    // Edge auto-scroll starts only once the pointer has travelled: a press with a little jitter must not scroll the timeline into a one-day move.
+    if (Math.abs(event.clientX - ganttEdgeStart.current.x) >= 3) feedGanttAutoScroll(event.clientX, () => ganttEdgePreviewAt(item, edge, timeline, ganttAutoScroll.current?.x ?? event.clientX));
   };
   const ganttMovePreviewAt = (item: Item, clientX: number) => {
     const initial = ganttPointerStart.current;
@@ -399,7 +403,7 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
   const ganttMovePreview = (event: React.PointerEvent<HTMLDivElement>, item: Item) => {
     if (!ganttPointerStart.current) return;
     ganttMovePreviewAt(item, event.clientX);
-    feedGanttAutoScroll(event.clientX, () => ganttMovePreviewAt(item, ganttAutoScroll.current?.x ?? event.clientX));
+    if (Math.abs(event.clientX - ganttPointerStart.current.x) >= 3) feedGanttAutoScroll(event.clientX, () => ganttMovePreviewAt(item, ganttAutoScroll.current?.x ?? event.clientX));
   };
   /** The preview stays until the update answers, so the bar does not jump back to its old place while the request runs. */
   const ganttResize = (event: React.PointerEvent<HTMLSpanElement>, item: Item, edge: "start" | "due") => {
@@ -806,16 +810,16 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
   const ganttWidth = gantt.days.length * gantt.pxPerDay;
   /** Month names, day numbers and weekend shading depend on the axis and zoom only, so a drag preview never rebuilds them. */
   const ganttAxis = React.useMemo(() => {
-    const px = gantt.pxPerDay;
+    const px = ganttShape.pxPerDay;
     const monthName = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-    const weekStarts = new Set(gantt.weekStarts);
+    const weekStarts = new Set(ganttShape.weekStarts);
     const everyDay = ganttZoom !== "quarter";
     return {
-      months: gantt.months.map((month) => <div key={`${month.year}-${month.month}`} data-gantt-month={`${month.year}-${String(month.month + 1).padStart(2, "0")}`} className="shrink-0 border-l border-border text-13 font-medium text-foreground" style={{ width: month.days * px }}><span className="sticky left-[var(--gantt-label)] inline-block whitespace-nowrap px-2 py-1">{monthName.format(new Date(month.year, month.month, 1))}</span></div>),
-      days: gantt.days.map((date, index) => <div key={date} data-gantt-date={date} data-gantt-week-start={weekStarts.has(index) ? "true" : undefined} title={date} className={`shrink-0 whitespace-nowrap border-l border-border py-1.5 text-12 tabular-nums text-muted-foreground ${everyDay ? "text-center" : "pl-0.5 text-left"}`} style={{ width: px }}>{everyDay || weekStarts.has(index) ? Number(date.slice(-2)) : ""}</div>),
-      weekends: gantt.days.flatMap((date, index) => [0, 6].includes(new Date(`${date}T12:00:00`).getDay()) ? [<div key={date} aria-hidden className="absolute inset-y-0 bg-muted/50" style={{ left: index * px, width: px }} />] : []),
+      months: ganttShape.months.map((month) => <div key={`${month.year}-${month.month}`} data-gantt-month={`${month.year}-${String(month.month + 1).padStart(2, "0")}`} className="shrink-0 border-l border-border text-13 font-medium text-foreground" style={{ width: month.days * px }}><span className="sticky left-[var(--gantt-label)] inline-block whitespace-nowrap px-2 py-1">{monthName.format(new Date(month.year, month.month, 1))}</span></div>),
+      days: ganttShape.days.map((date, index) => <div key={date} data-gantt-date={date} data-gantt-week-start={weekStarts.has(index) ? "true" : undefined} title={date} className={`shrink-0 whitespace-nowrap border-l border-border py-1.5 text-12 tabular-nums text-muted-foreground ${everyDay ? "text-center" : "pl-0.5 text-left"}`} style={{ width: px }}>{everyDay || weekStarts.has(index) ? Number(date.slice(-2)) : ""}</div>),
+      weekends: ganttShape.days.flatMap((date, index) => [0, 6].includes(new Date(`${date}T12:00:00`).getDay()) ? [<div key={date} aria-hidden className="absolute inset-y-0 bg-muted/50" style={{ left: index * px, width: px }} />] : []),
     };
-  }, [gantt.days, gantt.months, gantt.weekStarts, gantt.pxPerDay, ganttZoom]);
+  }, [ganttShape, ganttZoom]);
   const ganttView = <section aria-label={t("layout.gantt")} data-testid="gantt-layout" data-gantt-start={gantt.start} data-gantt-days={gantt.days.length} data-gantt-px={gantt.pxPerDay} className={`min-w-0 max-w-full rounded-xl border border-border bg-card p-2 ${ganttDrag ? "select-none" : ""}`}>
     <p className="m-0 border-b border-border px-3 py-2 text-12 text-muted-foreground md:hidden">{t("layout.gantt.scrollHint")}</p>
     <header className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted px-3 py-2">
@@ -825,9 +829,9 @@ export function WorkItemLayouts({ projectId, workspaceSlug, action, run: runProp
         <Button type="button" className={todayClass} onClick={scrollGanttToday}>{t("layout.calendar.today")}</Button></div>
       <label className="flex items-center gap-2 text-13 font-medium text-foreground">{t("layout.gantt.zoom")}<select aria-label={t("layout.gantt.zoom")} value={ganttZoom} onChange={(event) => setGanttZoom(event.target.value as GanttZoom)}>{(["week", "month", "quarter"] as const).map((zoom) => <option key={zoom} value={zoom}>{t(`layout.gantt.${zoom}`)}</option>)}</select></label>
     </header>
-    <div ref={attachGanttScroller} data-testid="gantt-scroll" onScroll={(event) => noteGanttScroll(event.currentTarget)} className="mt-2 overflow-x-auto rounded-lg border border-border [--gantt-label:9rem] md:[--gantt-label:12rem] xl:[--gantt-label:20rem]"><div style={{ width: `calc(var(--gantt-label) + ${ganttWidth}px)` }}>
+    <div ref={attachGanttScroller} data-testid="gantt-scroll" onScroll={(event) => noteGanttScroll(event.currentTarget)} className="isolate mt-2 overflow-x-auto rounded-lg border border-border [--gantt-label:9rem] md:[--gantt-label:12rem] xl:[--gantt-label:20rem]"><div style={{ width: `calc(var(--gantt-label) + ${ganttWidth}px)` }}>
       <div className="flex border-b border-border bg-muted"><div data-gantt-label className="sticky left-0 z-40 w-[var(--gantt-label)] shrink-0 border-r border-border bg-muted px-3 py-2 text-13 font-medium text-muted-foreground">{t("layout.sheet.workItem")}</div>
-        <div className="shrink-0" style={{ width: ganttWidth }}><div className="flex border-b border-border">{ganttAxis.months}</div><div className="flex">{ganttAxis.days}</div></div></div>
+        <div className="shrink-0" style={{ width: ganttWidth }}><div className="flex border-b border-border">{ganttAxis.months}</div><div aria-hidden className="flex">{ganttAxis.days}</div></div></div>
       <div className="relative">
         <div aria-hidden className="pointer-events-none absolute inset-y-0 left-[var(--gantt-label)] z-0" style={{ width: ganttWidth }}>{ganttAxis.weekends}</div>
         {gantt.today >= 0 && gantt.today < gantt.days.length && <div aria-label={t("layout.gantt.todayMarker")} data-testid="gantt-today" className="pointer-events-none absolute bottom-0 top-0 z-0 border-l border-dashed border-destructive" style={{ left: `calc(var(--gantt-label) + ${(gantt.today + 0.5) * gantt.pxPerDay}px)` }} />}

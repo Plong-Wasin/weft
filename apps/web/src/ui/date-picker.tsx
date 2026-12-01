@@ -34,5 +34,5 @@ export function DatePicker({ label, value, onChange, field = "start", min, max, 
   </Popover>;
   if (!required) return picker;
   // A hidden text box carries the browser's own required check, since a button cannot be invalid.
-  return <div className="relative">{picker}<input tabIndex={-1} aria-hidden required value={value} onChange={() => {}} className="pointer-events-none absolute inset-x-0 bottom-0 h-px opacity-0" /></div>;
+  return <div className="relative">{picker}<input tabIndex={-1} aria-hidden autoComplete="off" required value={value} onChange={() => {}} className="pointer-events-none absolute inset-x-0 bottom-0 h-px opacity-0" /></div>;
 }

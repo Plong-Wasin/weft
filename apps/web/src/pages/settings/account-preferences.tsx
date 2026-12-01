@@ -9,6 +9,7 @@ import { useWeekStart, weekStarts, type WeekStart } from "../../week-start";
 import { Note, SettingsBlock, SettingsHeader } from "./settings-ui";
 
 import { Checkbox } from "@/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectItemText, SelectTrigger, SelectValue } from "@/ui/select";
 /** The signed-in person's own preferences: the week start, kept in this browser, and the AI preferences, which follow the account and show only while AI is on. */
 export function AccountPreferencesPage() {
   const state = useAiState();
@@ -25,9 +26,10 @@ function WeekStartSetting() {
     <div className="grid gap-1">
       <label className="flex min-h-11 flex-wrap items-center gap-2 text-sm text-foreground">
         <span>{translate("accountPrefs.weekStart")}</span>
-        <select className="min-h-11" value={weekStart} aria-describedby="week-start-hint" onChange={(event) => setWeekStart(event.target.value as WeekStart)}>
-          {weekStarts.map((day) => <option key={day} value={day}>{translate(`accountPrefs.weekStart.${day}`)}</option>)}
-        </select>
+        <Select value={weekStart} items={weekStarts.map((day) => ({ value: day, label: translate(`accountPrefs.weekStart.${day}`) }))} onValueChange={(value) => { if (value) setWeekStart(value as WeekStart); }}>
+          <SelectTrigger aria-label={translate("accountPrefs.weekStart")} aria-describedby="week-start-hint" className="w-auto min-w-40"><SelectValue /></SelectTrigger>
+          <SelectContent>{weekStarts.map((day) => <SelectItem key={day} value={day}><SelectItemText>{translate(`accountPrefs.weekStart.${day}`)}</SelectItemText></SelectItem>)}</SelectContent>
+        </Select>
       </label>
       <p id="week-start-hint" className="m-0 text-sm text-muted-foreground">{translate("accountPrefs.weekStartHint")}</p>
     </div>

@@ -125,7 +125,7 @@ try {
     await Promise.all(dropping);
     // The timing-sensitive files run once the pool is done and the machine is quiet, a few at a time: most of their time is waiting on purpose, not computing. With two workers or fewer (a two-core CI runner) they run one at a time, because two of them side by side use up the cores their deadlines count on.
     const aloneStarted = Date.now();
-    await Promise.all(Array.from({ length: Math.min(count > 6 ? 4 : count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
+    await Promise.all(Array.from({ length: Math.min(count > 6 && !withSlow ? 4 : count > 2 ? 2 : 1, alone.length) }, (_, index) => drain(`alone${index}`, () => alone.shift())));
     if (timings) {
       const poolWork = [...fileMs].filter(([name]) => !timingSensitive.test(name) && !slow.test(name)).reduce((sum, [, ms]) => sum + ms, 0);
       console.log(`pool work ${Math.round(poolWork / 1000)}s over ${count} workers = ${Math.round(poolWork / 1000 / count)}s if perfectly shared`);

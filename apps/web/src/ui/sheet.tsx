@@ -33,7 +33,7 @@ function SheetContent({ className, children, side = "right", closeLabel, ...prop
       className,
     )} {...props}>
       {children}
-      <SheetClose aria-label={closeLabel} className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+      <SheetClose aria-label={closeLabel} className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
         <X aria-hidden size={18} />
       </SheetClose>
     </SheetPrimitive.Popup>

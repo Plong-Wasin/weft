@@ -3,6 +3,7 @@ import { check, createSignedInContext, launchBrowser, startApi, startWeb, waitFo
 import { eq } from "drizzle-orm";
 import { createDatabase, workspaces } from "../packages/db/src";
 import { translate } from "../packages/shared/src";
+import { saveShot } from "./shots";
 
 const apiPort = Number(Bun.env.E2E_API_PORT ?? 3127);
 const webPort = Number(Bun.env.E2E_WEB_PORT ?? 5227);
@@ -125,7 +126,14 @@ try {
   await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
   const clippedBar = gantt.getByTestId(`gantt-bar-${clipped.displayId}`);
   await clippedBar.waitFor();
-  check(await clippedBar.locator("[data-gantt-overflow='due']").count() === 1, "Gantt bar clipped at the range end has no continuation indicator");
+  // The axis is one continuous timeline, so a 46-day bar that crosses a month border is drawn whole, at px-per-day times its length.
+  const pxPerDay = await gantt.evaluate((element) => Number(element.getAttribute("data-gantt-px")));
+  const clippedWidth = (await clippedBar.boundingBox())!.width;
+  check(Math.abs(clippedWidth - 46 * pxPerDay) <= 2 && await clippedBar.locator("[data-gantt-overflow]").count() === 0, `Gantt bar across month borders is ${clippedWidth}px wide or carries a clip chevron (want ${46 * pxPerDay}px)`);
+  const beyond = await call<Item>("create_work_item", { projectId: project!.id, title: "Gantt beyond range", startDate: day(0), dueDate: "2040-01-01" });
+  await page.reload();
+  await gantt.getByTestId(`gantt-bar-${beyond.displayId}`).waitFor();
+  check(await gantt.getByTestId(`gantt-bar-${beyond.displayId}`).locator("[data-gantt-overflow='due']").count() === 1, "Gantt bar that leaves the rendered range has no continuation indicator");
   await gantt.getByTestId("gantt-today").waitFor({ timeout: 10000 }).catch(() => { throw new Error("Gantt today marker is not visible"); });
   const todayLayer = await gantt.getByTestId("gantt-today").evaluate((element) => ({ z: Number(getComputedStyle(element).zIndex), width: element.getBoundingClientRect().width, style: getComputedStyle(element).borderLeftStyle }));
   check(todayLayer.z < 10 && todayLayer.width <= 1.5 && todayLayer.style === "dashed", "Gantt today marker obscures row content or is not a one-pixel dashed line");
@@ -145,12 +153,39 @@ try {
   check(labelMetrics.label.right <= labelMetrics.bar.left + 1 || labelMetrics.label.left >= labelMetrics.bar.right - 1, "Gantt issue label is inside its date bar");
   const tickFontSize = await gantt.locator(".mt-2.overflow-x-auto").locator("div[title]").first().evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
   check(tickFontSize >= 12, `Gantt date ticks are too small: ${tickFontSize}px`);
+  const scroller = gantt.getByTestId("gantt-scroll");
+  const scrollLeft = () => scroller.evaluate((element) => Math.round(element.scrollLeft));
+  const settled = async () => { let last = -1; for (let tries = 0; tries < 40; tries++) { const now = await scrollLeft(); if (now === last) return now; last = now; await page.waitForTimeout(100); } return last; };
+  const todayInView = () => gantt.getByTestId("gantt-today").evaluate((element) => { const marker = element.getBoundingClientRect(); const box = element.closest<HTMLElement>("[data-testid='gantt-scroll']")!.getBoundingClientRect(); return marker.left >= box.left && marker.right <= box.right; });
+  check(await todayInView(), "Gantt does not open with today in view");
+  const title = () => gantt.getByTestId("gantt-title").textContent();
+  const openedAt = await settled();
+  const openedTitle = await title();
   await gantt.getByRole("button", { name: translate("layout.gantt.next") }).click();
-  await gantt.getByTestId("gantt-today").waitFor({ state: "detached", timeout: 3000 }).catch(() => { throw new Error("Gantt today marker is drawn although today is outside the visible range"); });
+  const afterNext = await settled();
+  const monthPx = 31 * pxPerDay;
+  check(Math.abs(afterNext - openedAt - monthPx) <= 3 * pxPerDay, `Gantt Next moved ${afterNext - openedAt}px, not about one month (${monthPx}px)`);
+  check(await title() !== openedTitle, "Gantt title did not follow Next");
   await gantt.getByRole("button", { name: translate("layout.gantt.previous") }).click();
-  await gantt.getByTestId("gantt-today").waitFor();
+  const afterPrevious = await settled();
+  check(Math.abs(afterPrevious - openedAt) <= 3 * pxPerDay && await title() === openedTitle, `Gantt Previous left the timeline at ${afterPrevious}px (opened at ${openedAt}px) titled ${await title()}`);
+  // Free scroll: well past the old one-month window, the timeline still scrolls and the title follows the leftmost date.
+  await scroller.evaluate((element, left) => { element.scrollLeft = left; }, openedAt + 400 * pxPerDay);
+  // The title follows the scroll event, which arrives after the assignment: wait for it instead of reading at once.
+  let farTitle = await title();
+  for (let attempt = 0; attempt < 40 && farTitle === openedTitle; attempt += 1) { await page.waitForTimeout(50); farTitle = await title(); }
+  check(farTitle !== openedTitle, `Gantt title stayed ${farTitle} after scrolling 400 days`);
+  await gantt.getByRole("button", { name: translate("layout.calendar.today") }).click();
+  await settled();
+  check(await todayInView(), "Gantt Today did not scroll today into view");
   await gantt.getByRole("link", { name: "Unscheduled", exact: true }).waitFor();
   check(new URL(page.url()).searchParams.get("layout") === "gantt", "saved Gantt View did not retain its layout URL");
+  await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("quarter");
+  await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
+  await saveShot(gantt, { path: ".local/shots/gantt-zoom/quarter-1440x900.png" });
+  await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("week");
+  await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
+  await saveShot(gantt, { path: ".local/shots/gantt-zoom/week-1440x900.png" });
   await gantt.getByLabel(translate("layout.gantt.zoom")).selectOption("quarter");
   await gantt.getByTestId(`gantt-bar-${planned.displayId}`).waitFor();
   const dropAt = async (date: string) => {
@@ -252,6 +287,23 @@ try {
   await dueOnlyResponse;
   current = (await call<Item[]>("list_work_items", { projectId: project!.id })).find((item) => item.id === dueOnly.id)!;
   check(current.dueDate?.slice(0, 10) === day(1) && !current.startDate, `Gantt due-only resize wrote wrong dates: ${current.startDate}/${current.dueDate}`);
+  // Dragging a bar to the edge of the scroll area scrolls it, and the drop lands on the day under the pointer then.
+  await dueOnlyBar.scrollIntoViewIfNeeded();
+  const edgeBar = await dueOnlyBar.boundingBox();
+  const scrollerBox = await scroller.boundingBox();
+  check(!!edgeBar && !!scrollerBox, "Gantt auto-scroll bar or scroll area is missing");
+  const beforeEdge = await scrollLeft();
+  const edgeResponse = page.waitForResponse((response) => response.url().includes("update_work_item"));
+  await page.mouse.move(edgeBar!.x + edgeBar!.width / 2, edgeBar!.y + edgeBar!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edgeBar!.x + edgeBar!.width / 2 + 20, edgeBar!.y + edgeBar!.height / 2);
+  await page.mouse.move(scrollerBox!.x + scrollerBox!.width - 8, edgeBar!.y + edgeBar!.height / 2, { steps: 5 });
+  await page.waitForFunction((before) => (document.querySelector("[data-testid='gantt-scroll']") as HTMLElement).scrollLeft > before + 100, beforeEdge, { timeout: 5000 }).catch(() => { throw new Error("Gantt did not auto-scroll while a bar was held at the right edge"); });
+  await page.mouse.up();
+  await edgeResponse;
+  current = (await call<Item[]>("list_work_items", { projectId: project!.id })).find((item) => item.id === dueOnly.id)!;
+  const movedDays = Math.round((new Date(`${current.dueDate!.slice(0, 10)}T12:00:00`).getTime() - new Date(`${day(1)}T12:00:00`).getTime()) / 86400000);
+  check(movedDays > 20, `Gantt drag at the edge moved the due date only ${movedDays} days`);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByText(translate("layout.gantt.scrollHint"), { exact: true }).waitFor({ timeout: 3000 }).catch(() => { throw new Error("Gantt on mobile shows no sideways-scroll hint"); });
   check(await gantt.getByTestId(`gantt-bar-${planned.displayId}`).count() === 1, "Gantt on mobile lost its timeline bar");

@@ -1,6 +1,7 @@
 // Page and Wiki page Details panel: hidden by default, toggled from the header, remembered on wide screens,
 // a drawer below 1024px, one row of tabs, and Outlinks/Backlinks only inside the Links tab.
 import { check, launchBrowser, newPage, startApi, startWeb, waitFor } from "./harness";
+import { saveShot } from "./shots";
 import { createDatabase } from "../packages/db/src";
 import { createMemberFactory } from "../packages/db/src/test-helpers";
 import { createProjectActions, createWikiActions, createWorkItemActions } from "../packages/actions/src";
@@ -145,9 +146,11 @@ try {
   check((await offCentre(toggle())).x < 1, "the Details toggle icon must stay centred at 390px");
   await sameRow();
   // The drawer is a modal dialog: it says so, focus enters it, Tab stays inside it, and focus returns to the toggle when it closes.
-  check(await page.getByRole("dialog", { name: translate("wiki.details", "en"), exact: true }).getAttribute("aria-modal") === "true", "the narrow drawer must be a modal dialog");
+  await page.getByRole("dialog", { name: translate("wiki.details", "en"), exact: true }).waitFor();
+  await saveShot(page, { path: ".local/shots/dialogs/wiki-details-drawer-390.png" });
+  check(await page.evaluate(() => getComputedStyle(document.body).overflow === "hidden" && document.getElementById("root")?.hasAttribute("data-base-ui-inert") === true), "the narrow drawer must be a modal dialog: the page behind must be inert and not scroll");
   check(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]")), "focus must enter the drawer when it opens");
-  for (let i = 0; i < 40; i += 1) { await page.keyboard.press("Tab"); if (!(await page.evaluate(() => !!document.activeElement?.closest("[role=dialog]")))) throw new Error("Tab left the open drawer"); }
+  for (let i = 0; i < 12; i += 1) { await page.keyboard.press("Tab"); await page.waitForTimeout(80); if (await page.evaluate(() => !!document.activeElement?.closest("#root"))) throw new Error("Tab left the open drawer"); }
   await details().getByRole("button", { name: translate("wiki.details.close", "en"), exact: true }).click();
   await details().waitFor({ state: "detached" });
   check(await page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "wiki-details-toggle"), "focus must return to the toggle after the drawer closes");

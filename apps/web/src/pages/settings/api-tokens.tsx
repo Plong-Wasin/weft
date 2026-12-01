@@ -12,6 +12,9 @@ import { Note, Row, RowList, SettingsBlock, SettingsHeader } from "./settings-ui
 
 import { Checkbox } from "@/ui/checkbox";
 import { Input } from "@/ui/input";
+import { DatePicker } from "@/ui/date-picker";
+import { DialogContent, DialogTitle } from "@/ui/dialog";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Textarea } from "@/ui/textarea";
 type ApiToken = {
   id: string; name: string; prefix: string; description: string | null; createdAt: string;
@@ -49,6 +52,8 @@ export function ApiTokensPage() {
   const [loaded, setLoaded] = React.useState(false);
   const [failed, setFailed] = React.useState(false);
   const [dialog, setDialog] = React.useState(false);
+  // Opened by code, not by a Base UI trigger: remember the button, so focus returns to it on close.
+  const dialogOpener = React.useRef<HTMLElement | null>(null);
   const [name, setName] = React.useState(() => presetName(defaultTokenPreset) ?? "");
   const [description, setDescription] = React.useState("");
   const [preset, setPreset] = React.useState<TokenPreset>(defaultTokenPreset);
@@ -147,7 +152,7 @@ export function ApiTokensPage() {
     <SettingsHeader title={translate("tokens.title")} description={translate("tokens.description")}>
       <div className="flex flex-wrap items-center gap-3">
         {workspaceSlug && <Link to={paths.workspaceConnectAi(workspaceSlug)} className="text-sm text-foreground underline">{translate("tokens.connectAiLink")}</Link>}
-        <Button type="button" onClick={() => { setDialog(true); setNote(null); }}>{translate("tokens.add")}</Button>
+        <Button type="button" onClick={(event) => { dialogOpener.current = event.currentTarget; setDialog(true); setNote(null); }}>{translate("tokens.add")}</Button>
       </div>
     </SettingsHeader>
     <SettingsHeader level={2} title={translate("devices.title")} description={translate("devices.description")} />
@@ -211,10 +216,10 @@ export function ApiTokensPage() {
       </Row>)}</RowList>}
     </SettingsBlock>
     <Note note={note} />
-    {dialog && <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeDialog(); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="token-dialog-title" className="grid w-full max-w-lg gap-4 rounded-xl border border-border bg-card p-5 shadow-xl">
-        <header className="flex items-start justify-between gap-3"><div><h2 id="token-dialog-title" className="text-lg font-semibold">{secret ? translate("tokens.createdTitle") : translate("tokens.add")}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{secret ? translate("tokens.secretOnce") : translate("tokens.dialogDescription")}</p></div>
+    <DialogPrimitive.Root open={dialog} onOpenChange={(open) => { if (!open) closeDialog(); }}>
+      <DialogContent className="max-w-lg" finalFocus={() => (dialogOpener.current?.isConnected ? dialogOpener.current : true)}>
+        <header className="flex items-start justify-between gap-3"><div><DialogTitle>{secret ? translate("tokens.createdTitle") : translate("tokens.add")}</DialogTitle>
+          <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">{secret ? translate("tokens.secretOnce") : translate("tokens.dialogDescription")}</DialogPrimitive.Description></div>
           <Button type="button" onClick={closeDialog}>{translate("settings.cancel")}</Button></header>
         {secret ? <div className="grid gap-3">
           <label>{translate("tokens.secret")}<Input readOnly value={secret.token} className="font-mono" /></label>
@@ -227,13 +232,13 @@ export function ApiTokensPage() {
           </select></label>
           <label>{translate("tokens.name")}<Input required maxLength={100} autoFocus value={name} onChange={(event) => setName(event.target.value)} /></label>
           <label>{translate("tokens.fieldDescription")}<Textarea maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
-          <label>{translate("tokens.customDate")}<Input required={!neverExpires} type="date" min={todayTomorrow()} value={expiresAt} disabled={neverExpires} onChange={(event) => setExpiresAt(event.target.value)} /></label>
+          <div className="grid gap-1">{translate("tokens.customDate")}<DatePicker label={translate("tokens.customDate")} min={todayTomorrow()} value={expiresAt} disabled={neverExpires} onChange={setExpiresAt} /></div>
           <label className="flex items-center gap-2"><Checkbox checked={neverExpires} onChange={(event) => setNeverExpires(event.target.checked)} />{translate("tokens.neverExpires")}</label>
           <div className="flex justify-end gap-2"><Button type="button" onClick={closeDialog}>{translate("settings.cancel")}</Button><Button type="submit" disabled={!hasValidTokenExpiry(expiresAt, neverExpires)}>{translate("tokens.create")}</Button></div>
           {failed && <Note note={translate("tokens.failed")} error />}
         </form>}
-      </section>
-    </div>}
+      </DialogContent>
+    </DialogPrimitive.Root>
   </main>;
 }
 

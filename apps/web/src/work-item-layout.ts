@@ -61,32 +61,41 @@ export interface CalendarDay<T> { date: string; items: T[] }
 export interface CalendarPlacement<T> { days: CalendarDay<T>[]; undated: T[] }
 
 export type GanttZoom = "week" | "month" | "quarter";
-export interface GanttBar<T> { item: T; left: number; width: number }
-export interface GanttPlacement<T> { start: string; days: string[]; today: number; bars: GanttBar<T>[]; undated: T[] }
+/** Pixels one day takes at each zoom: zoom changes this and nothing else, so every item stays on the axis. */
+export const ganttPxPerDay: Record<GanttZoom, number> = { week: 48, month: 24, quarter: 10 };
+/** Months drawn on each side of the anchor month: far enough that a scroll never meets a wall within two years of today. */
+export const ganttBufferMonths = 25;
+export interface GanttBar<T> { item: T; left: number; width: number; clippedStart: boolean; clippedEnd: boolean }
+export interface GanttMonth { year: number; month: number; from: number; days: number }
+export interface GanttPlacement<T> { start: string; days: string[]; today: number; pxPerDay: number; months: GanttMonth[]; weekStarts: number[]; bars: GanttBar<T>[]; undated: T[] }
 
-/** Maps dated work items onto an inclusive day axis; one-sided dates become a one-day bar. */
-export function ganttPlacement<T extends { startDate?: string | null; dueDate?: string | null }>(items: T[], anchor: Date, zoom: GanttZoom, today = new Date(), weekStart: WeekStart = "sunday"): GanttPlacement<T> {
-  const dateAt = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+/** Maps dated work items onto one continuous inclusive day axis around the anchor month; one-sided dates become a one-day bar. A bar is cut only where it leaves the axis. */
+export function ganttPlacement<T extends { startDate?: string | null; dueDate?: string | null }>(items: T[], anchor: Date, zoom: GanttZoom, today = new Date(), weekStart: WeekStart = "sunday", bufferMonths = ganttBufferMonths): GanttPlacement<T> {
   const ordinal = (value: string) => { const [year, month, day] = value.slice(0, 10).split("-").map(Number); return Date.UTC(year!, month! - 1, day!) / 86400000; };
   const format = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  const pivot = dateAt(anchor);
-  const quarterMonth = Math.floor(pivot.getMonth() / 3) * 3;
-  const start = zoom === "week" ? new Date(pivot.getFullYear(), pivot.getMonth(), pivot.getDate() - weekColumn(pivot.getDay(), weekStart) - 7)
-    : zoom === "month" ? new Date(pivot.getFullYear(), pivot.getMonth(), 1) : new Date(pivot.getFullYear(), quarterMonth, 1);
-  const count = zoom === "week" ? 14 : zoom === "month"
-    ? new Date(pivot.getFullYear(), pivot.getMonth() + 1, 0).getDate()
-    : ordinal(format(new Date(pivot.getFullYear(), quarterMonth + 3, 1))) - ordinal(format(start));
-  const days = Array.from({ length: count }, (_, index) => format(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
+  const start = new Date(anchor.getFullYear(), anchor.getMonth() - bufferMonths, 1);
+  const end = new Date(anchor.getFullYear(), anchor.getMonth() + bufferMonths + 1, 1);
   const first = ordinal(format(start));
+  const count = ordinal(format(end)) - first;
+  const dates = Array.from({ length: count }, (_, index) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + index));
+  const days = dates.map(format);
+  const months: GanttMonth[] = [];
+  dates.forEach((date, index) => {
+    const last = months[months.length - 1];
+    if (last && last.year === date.getFullYear() && last.month === date.getMonth()) last.days += 1;
+    else months.push({ year: date.getFullYear(), month: date.getMonth(), from: index, days: 1 });
+  });
+  const weekStarts = dates.flatMap((date, index) => weekColumn(date.getDay(), weekStart) === 0 ? [index] : []);
   const bars = items.flatMap((item) => {
     if (!item.startDate && !item.dueDate) return [];
-    const from = item.startDate ? ordinal(item.startDate) : ordinal(item.dueDate!);
-    const through = item.dueDate ? ordinal(item.dueDate) : ordinal(item.startDate!);
-    const left = Math.max(0, from - first);
-    const right = Math.min(count - 1, through - first);
-    return right < 0 || left >= count || right < left ? [] : [{ item, left, width: right - left + 1 }];
+    const from = ordinal((item.startDate ?? item.dueDate)!) - first;
+    const through = ordinal((item.dueDate ?? item.startDate)!) - first;
+    const left = Math.max(0, from);
+    const right = Math.min(count - 1, through);
+    return right < 0 || left >= count || right < left ? [] : [{ item, left, width: right - left + 1, clippedStart: from < 0, clippedEnd: through > count - 1 }];
   });
-  return { start: format(start), days, today: ordinal(format(dateAt(today))) - first, bars, undated: items.filter((item) => !item.startDate && !item.dueDate) };
+  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return { start: days[0]!, days, today: ordinal(format(todayDate)) - first, pxPerDay: ganttPxPerDay[zoom], months, weekStarts, bars, undated: items.filter((item) => !item.startDate && !item.dueDate) };
 }
 
 /** Places work items by due date, or start date when no due date exists, in a six-week grid. */

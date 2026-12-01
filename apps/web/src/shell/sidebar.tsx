@@ -100,7 +100,7 @@ function SettingsProjectNav({ workspace, projects, projectKey }: { workspace: Wo
   const known = settingsSections.some((item) => item.path === section) ? section : "";
   return <div className="grid min-w-0 gap-1">
     <label className="grid min-w-0 gap-1 px-3 text-[12px] font-medium text-muted-foreground">{translate("sidebar.projectSwitcher")}
-      <select value={projectKey} onChange={(event) => navigate(paths.projectSettings(workspace.slug, event.target.value, known))} className="min-h-9 min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground max-md:min-h-11 pointer-coarse:min-h-11">
+      <select value={projectKey} onChange={(event) => navigate(paths.projectSettings(workspace.slug, event.target.value, known))} className="min-w-0">
         {/* The open project may be missing from the list while it loads, or after it was archived: it stays selectable so the sections keep showing. */}
         {!projects.some((project) => project.key === projectKey) && <option value={projectKey}>{projectKey}</option>}
         {projects.map((project) => <option key={project.id} value={project.key}>{project.name}</option>)}

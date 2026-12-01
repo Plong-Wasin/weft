@@ -1,4 +1,6 @@
 import { Button } from "@/ui/button";
+import { DialogContent, DialogTitle } from "@/ui/dialog";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { accessReasonText } from "./access-reason";
 import React from "react";
 import { handleImeSafeEnter } from "./ime";
@@ -268,6 +270,9 @@ export function WorkItemDetail({ displayId, mode, onClose, onChanged, onLoaded, 
     if (draft && next && next !== draft.saved) void action("update_work_item", { workItemId: draft.id, title: next });
   }, [displayId]);
 
+  // Opened by code, not by a Base UI trigger: remember the control that asked, so focus returns to it on close.
+  const versionsOpener = React.useRef<HTMLElement | null>(null);
+
   // While the item loads, the column shows its shape (title and description blocks) instead of going blank.
   if (item === undefined) return <section aria-busy="true" aria-label={t("workItems.loading")} className="grid content-start gap-6 p-4 sm:p-6" data-testid="work-item-skeleton">
     <div className="grid gap-3"><div className="h-3 w-16 rounded bg-muted motion-safe:animate-pulse" /><div className="h-7 w-2/3 rounded-md bg-muted motion-safe:animate-pulse" /></div>
@@ -383,6 +388,7 @@ export function WorkItemDetail({ displayId, mode, onClose, onChanged, onLoaded, 
     return new Intl.RelativeTimeFormat(locale === "th" ? "th-TH" : "en-US", { numeric: "auto" }).format(amount, unit);
   };
   const openVersions = async () => {
+    if (!versionsOpen) versionsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     await flush();
     const rows = await action<typeof descriptionVersions>("list_work_item_description_versions", { workItemId: item.id, limit: VERSIONS_PAGE });
     // A failed first page is an error with a retry, not "no versions".
@@ -492,14 +498,14 @@ export function WorkItemDetail({ displayId, mode, onClose, onChanged, onLoaded, 
     </details>
     {section("links", t("webLinks.title"), sectionCounts.links, <WebLinksPanel personName={personName} workItemId={item.id} canWrite={canWrite} action={action} onChange={() => void load()} showForm={activeForm === "links"} onClose={() => setActiveForm(null)} onCount={countCallbacks.links} />)}
     {note && <p role="alert" className="text-destructive">{note}</p>}
-    {versionsOpen && <div role="presentation" className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setVersionsOpen(false); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="description-versions-title" className="grid max-h-[80dvh] w-full max-w-xl gap-4 overflow-auto rounded-2xl bg-card p-5 shadow-xl">
-        <div className="flex items-center justify-between"><h2 id="description-versions-title" className="m-0 text-18 font-semibold">{t("workItems.descriptionVersions")}</h2><Button type="button" onClick={() => setVersionsOpen(false)}>{t("workItems.close")}</Button></div>
+    <DialogPrimitive.Root open={versionsOpen} onOpenChange={(open) => { if (!open) setVersionsOpen(false); }}>
+      <DialogContent className="max-h-[80dvh] max-w-xl" finalFocus={() => (versionsOpener.current?.isConnected ? versionsOpener.current : true)}>
+        <div className="flex items-center justify-between"><DialogTitle className="m-0 text-18">{t("workItems.descriptionVersions")}</DialogTitle><Button type="button" onClick={() => setVersionsOpen(false)}>{t("workItems.close")}</Button></div>
         {descriptionVersions.length === 0 ? (versionsFirstFailed ? <Button type="button" className="justify-self-start" data-testid="retry-versions" onClick={() => void openVersions()}>{t("workItems.retryOlderVersions")}</Button> : <p>{t("workItems.noDescriptionVersions")}</p>) : <ul className="m-0 grid gap-3 p-0">{descriptionVersions.map((version) => <li key={version.id} className="list-none rounded border border-border p-3"><p className="m-0 text-12 text-muted-foreground">{version.createdByName} · {relativeTime(version.createdAt)}</p><p className="my-2 whitespace-pre-wrap text-13">{version.contentText || t("workItems.emptyDescription")}</p>{canWrite && <Button type="button" onClick={() => void restoreVersion(version.id)}>{t("workItems.restoreVersion")}</Button>}</li>)}</ul>}
         {versionsError && <p role="alert" data-testid="older-versions-error" className="m-0 text-13 text-destructive">{t("workItems.olderVersionsFailed")}</p>}
         {versionsMore && <Button type="button" className="justify-self-start" data-testid="show-older-versions" disabled={versionsLoading} aria-busy={versionsLoading} onClick={() => void showOlderVersions()}>{versionsLoading ? t("workItems.loadingOlderVersions") : versionsError ? t("workItems.retryOlderVersions") : t("workItems.showOlderVersions")}</Button>}
-      </section>
-    </div>}
+      </DialogContent>
+    </DialogPrimitive.Root>
   </>;
   const main = <div className="grid grid-cols-1 min-w-0 content-start gap-6 p-4 sm:p-6">{mainTop}{mainTail}</div>;
 

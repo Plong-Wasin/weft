@@ -8,6 +8,7 @@ import { createDatabase, users, workspaces } from "../packages/db/src";
 import { translate } from "../packages/shared/src";
 import { reviewShots } from "../tools/visual/paths";
 import { saveShot } from "./shots";
+import { pickDate } from "./pick-date";
 
 const apiPort = Number(Bun.env.E2E_API_PORT ?? 3108);
 const webPort = Number(Bun.env.E2E_WEB_PORT ?? 5208);
@@ -62,8 +63,8 @@ try {
     const dialog = page.getByRole("dialog", { name: translate("cycles.newTitle") });
     check(await dialog.evaluate((element) => element.contains(document.activeElement)), "Cycle dialog did not receive focus when opened");
     await page.getByLabel(translate("cycles.name")).fill(name);
-    await page.getByLabel(translate("cycles.start")).fill(start);
-    await page.getByLabel(translate("cycles.end")).fill(end);
+    await pickDate(page, translate("cycles.start"), start);
+    await pickDate(page, translate("cycles.end"), end);
     const toolbar = page.getByRole("toolbar", { name: translate("wiki.toolbar") });
     await toolbar.getByRole("button", { name: translate("editor.sourceMode") }).click();
     await page.getByRole("textbox", { name: translate("editor.sourceText") }).fill("**Initial cycle purpose**");
@@ -282,8 +283,8 @@ try {
   // Edit: move Sprint 1 into the past so it is Completed, then transfer its unfinished work to Sprint 2.
   await page.getByRole("button", { name: `${translate("cycles.menu")}: Sprint 1` }).click();
   await page.getByRole("menuitem", { name: translate("cycles.edit") }).click();
-  await page.getByLabel(translate("cycles.start")).fill(day(-5));
-  await page.getByLabel(translate("cycles.end")).fill(day(-2));
+  await pickDate(page, translate("cycles.start"), day(-5));
+  await pickDate(page, translate("cycles.end"), day(-2));
   await page.getByRole("button", { name: translate("cycles.save"), exact: true }).click();
   await page.getByTestId("cycle-burndown").getByText(/Reporting dates changed/).waitFor();
   await page.getByTestId("cycle-burndown").getByText(translate("cycles.history.noCoverage")).waitFor();

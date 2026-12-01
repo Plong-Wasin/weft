@@ -1,4 +1,6 @@
 import { Button } from "@/ui/button";
+import { DialogOverlay, DialogPortal } from "@/ui/dialog";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { api, liveUrl } from "./api";
 import { SidecarTrigger } from "./sidecar";
 import { AiOnly } from "./ai-flag";
@@ -522,7 +524,7 @@ function Editor({ workspaceId, page, self, onChanged, onResync, info, onImported
     {panelOpen && <DetailsPanelFrame wide={wide} onDismiss={() => setDrawerOpen(false)}>
     <aside aria-label={translate("wiki.details")} className={wide
       ? "grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] [&_select]:min-w-0 [&_select]:max-w-full [&_.grid]:min-w-0 h-fit content-start gap-4 self-start overflow-x-hidden rounded-lg border border-border bg-card p-3 text-13 sticky top-0 max-h-[calc(100vh-8rem)] overflow-y-auto"
-      : "absolute inset-y-0 right-0 grid w-[min(20rem,calc(100vw-2rem))] min-w-0 content-start gap-4 overflow-y-auto overflow-x-hidden border-l border-border bg-card p-3 text-13 shadow-xl [&_select]:min-w-0 [&_select]:max-w-full [&_.grid]:min-w-0"}>
+      : "grid h-full w-[min(20rem,calc(100vw-2rem))] min-w-0 content-start gap-4 overflow-y-auto overflow-x-hidden border-l border-border bg-card p-3 text-13 shadow-xl [&_select]:min-w-0 [&_select]:max-w-full [&_.grid]:min-w-0"}>
       {!wide && <div className="flex justify-end"><Button type="button" autoFocus data-drawer-close className="!size-8 !p-0" aria-label={translate("wiki.details.close")} title={translate("wiki.details.close")} onClick={() => setDrawerOpen(false)}><X aria-hidden size={16} /></Button></div>}
       <Tabs value={pane} onValueChange={(value) => setPane(value as typeof pane)}>
         <TabsList aria-label={translate("wiki.breadcrumb")} className="-mx-1 flex h-auto flex-nowrap justify-start gap-x-1 overflow-x-auto rounded-none border-b border-border bg-transparent p-0">
@@ -583,32 +585,17 @@ function canPublishHere(page: Page) {
   return !page.projectId && page.access === "public" && page.canArchive === true;
 }
 
-/** Beside the editor on a wide screen; a drawer over the content below 1024px, dismissed by an outside tap. */
+/** Beside the editor on a wide screen; a modal drawer over the content below 1024px (shared Dialog primitives: backdrop, focus trap, Escape, scroll lock, focus restore). */
 function DetailsPanelFrame({ wide, onDismiss, children }: { wide: boolean; onDismiss: () => void; children: React.ReactNode }) {
-  const frame = React.useRef<HTMLDivElement>(null);
-  // Read during the first render, before the drawer moves focus into itself.
-  const openerRef = React.useRef<Element | null>(typeof document === "undefined" ? null : document.activeElement);
-  // As a drawer it behaves as a modal dialog: focus enters it, Tab stays inside it, and focus returns to the control that opened it.
-  React.useEffect(() => {
-    if (wide) return;
-    const opener = openerRef.current instanceof HTMLElement ? openerRef.current : null;
-    const trap = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !frame.current) return;
-      const focusable = Array.from(frame.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])")).filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest("[inert]") && node.checkVisibility({ visibilityProperty: true }));
-      if (focusable.length === 0) return;
-      const first = focusable[0]!; const last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      else if (!frame.current.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", trap);
-    return () => { document.removeEventListener("keydown", trap); opener?.focus(); };
-  }, [wide]);
+  // Mounted open, so Base UI never sees an open transition: return focus to the control that opened the drawer.
+  const [opener] = React.useState(() => typeof document === "undefined" ? null : document.activeElement as HTMLElement | null);
   if (wide) return <>{children}</>;
-  return <div ref={frame} role="dialog" aria-modal="true" aria-label={translate("wiki.details")} className="fixed inset-0 z-50">
-    <div aria-hidden className="absolute inset-0 bg-black/40" onClick={onDismiss} />
-    {children}
-  </div>;
+  return <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) onDismiss(); }}>
+    <DialogPortal>
+      <DialogOverlay />
+      <DialogPrimitive.Popup data-slot="dialog-content" aria-label={translate("wiki.details")} finalFocus={() => (opener?.isConnected ? opener : true)} className="fixed inset-y-0 right-0 z-50 outline-none">{children}</DialogPrimitive.Popup>
+    </DialogPortal>
+  </DialogPrimitive.Root>;
 }
 
 const roleIcon = (page: Summary) => page.access === "private" ? <Lock aria-hidden size={14} className="text-muted-foreground" /> : <Globe aria-hidden size={14} className="text-muted-foreground" />;

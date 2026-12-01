@@ -59,7 +59,7 @@ export function WikiBubbleMenu({ editor }: { editor: Editor | null }) {
       setPanel(null);
       triggers.current[closing]?.focus();
     }}>
-      <select className="wiki-bubble-select" aria-label={translate("wiki.tool.blockType")} value={block} onMouseDown={keepSelection} onChange={(event) => {
+      <select className="w-auto max-w-32" aria-label={translate("wiki.tool.blockType")} value={block} onMouseDown={keepSelection} onChange={(event) => {
         const value = event.target.value; const chain = editor.chain().focus();
         if (value === "paragraph") chain.setParagraph().run();
         else if (value.startsWith("h")) chain.setHeading({ level: Number(value.slice(1)) as 1 | 2 | 3 | 4 | 5 | 6 }).run();

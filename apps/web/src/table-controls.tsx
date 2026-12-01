@@ -243,7 +243,7 @@ export function TableControls({ editor, editable }: { editor: Editor | null; edi
     const place = menuPlace(open, frame, frame.width);
     if (!place) return null;
     const items = menuItems(open);
-    return <div ref={menuRef} role="menu" data-testid="table-menu" aria-label={translate(menuLabelKey(open.axis))} className="pointer-events-auto absolute z-30 grid min-w-44 gap-0.5 rounded-md border border-border bg-card p-1 shadow-lg" style={{ left: place.left, top: place.top }}
+    return <div ref={menuRef} role="menu" data-testid="table-menu" aria-label={translate(menuLabelKey(open.axis))} className="pointer-events-auto absolute z-30 grid min-w-44 gap-0.5 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md" style={{ left: place.left, top: place.top }}
       onKeyDown={(event) => {
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();

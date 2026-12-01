@@ -7,6 +7,7 @@ import { formatDuration, formatUsd, tokensOf, totalsBy, usageCsv, type UsageRow,
 import { Note, Row, RowList, SettingsBlock, SettingsHeader } from "./settings-ui";
 
 import { Input } from "@/ui/input";
+import { DatePicker } from "@/ui/date-picker";
 type Summary = { from: string; to: string; rows: UsageRow[]; unpricedModels: Array<{ model: string; runs: number }>; totals: Omit<UsageRow, "day" | "agentId" | "agentName" | "personId" | "personName"> };
 type Price = { id: string; model: string; inputUsdPerMillion: number; outputUsdPerMillion: number; cachedInputUsdPerMillion: number | null; updatedAt: string };
 
@@ -109,8 +110,8 @@ export function WorkspaceUsage() {
   return <section>
     <SettingsHeader title={translate("usage.title")} description={translate("usage.description")} />
     <div className="mb-5 flex flex-wrap items-end gap-3">
-      <label>{translate("usage.from")}<Input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-      <label>{translate("usage.to")}<Input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+      <label>{translate("usage.from")}<DatePicker label={translate("usage.from")} value={from} onChange={setFrom} /></label>
+      <label>{translate("usage.to")}<DatePicker field="due" label={translate("usage.to")} value={to} onChange={setTo} /></label>
       <Button type="button" disabled={!summary || rows.length === 0} onClick={() => download(`usage-${from}-${to}.csv`, usageCsv(rows, agentLabel, (row) => row.personName))}>{translate("usage.exportCsv")}</Button>
     </div>
     <Note note={!range ? translate("usage.invalidRange") : failed ? translate("usage.loadFailed") : null} error />

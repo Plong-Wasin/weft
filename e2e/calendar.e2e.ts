@@ -170,7 +170,9 @@ try {
   check(Math.abs(afterPrevious - openedAt) <= 3 * pxPerDay && await title() === openedTitle, `Gantt Previous left the timeline at ${afterPrevious}px (opened at ${openedAt}px) titled ${await title()}`);
   // Free scroll: well past the old one-month window, the timeline still scrolls and the title follows the leftmost date.
   await scroller.evaluate((element, left) => { element.scrollLeft = left; }, openedAt + 400 * pxPerDay);
-  const farTitle = await title();
+  // The title follows the scroll event, which arrives after the assignment: wait for it instead of reading at once.
+  let farTitle = await title();
+  for (let attempt = 0; attempt < 40 && farTitle === openedTitle; attempt += 1) { await page.waitForTimeout(50); farTitle = await title(); }
   check(farTitle !== openedTitle, `Gantt title stayed ${farTitle} after scrolling 400 days`);
   await gantt.getByRole("button", { name: translate("layout.calendar.today") }).click();
   await settled();

@@ -2059,6 +2059,8 @@ export const en = {
   "tokens.expiredAt": "Expired",
   "tokens.daemonRevoked": "Legacy Daemon credential revoked. Its Runtimes were stopped and active Runs were asked to stop.",
   "tokens.add": "Add token",
+  "tokens.close": "Close",
+  "tokens.done": "Done",
   "tokens.empty": "You have no API tokens.",
   "tokens.created": "Created",
   "tokens.expiry": "Expires",

@@ -1,5 +1,6 @@
 import { Button } from "@/ui/button";
 import React from "react";
+import { X } from "lucide-react";
 import { Link, Navigate, useParams } from "react-router";
 import { copyText } from "../../toast";
 import { formatDate, translate } from "@weft/shared";
@@ -220,12 +221,12 @@ export function ApiTokensPage() {
       <DialogContent className="max-w-lg" finalFocus={() => (dialogOpener.current?.isConnected ? dialogOpener.current : true)}>
         <header className="flex items-start justify-between gap-3"><div><DialogTitle>{secret ? translate("tokens.createdTitle") : translate("tokens.add")}</DialogTitle>
           <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">{secret ? translate("tokens.secretOnce") : translate("tokens.dialogDescription")}</DialogPrimitive.Description></div>
-          <Button type="button" onClick={closeDialog}>{translate("settings.cancel")}</Button></header>
+          <Button variant="ghost" type="button" aria-label={translate("tokens.close")} title={translate("tokens.close")} className="shrink-0 px-2" onClick={closeDialog}><X aria-hidden size={16} /></Button></header>
         {secret ? <div className="grid gap-3">
           <label>{translate("tokens.secret")}<Input readOnly value={secret.token} className="font-mono" /></label>
           <p role="alert" className="m-0 rounded-md border border-destructive px-3 py-2 text-sm text-destructive">{translate("tokens.secretWarning")}</p>
           <Button variant="primary" type="button" className="h-11 w-full !text-base" onClick={async () => { if (await copyText(secret.token, translate("tokens.copied"), translate("comments.copyFailed"))) setNote(translate("tokens.copied")); }}>{translate("tokens.copy")}</Button>
-          <div className="flex justify-end gap-2"><Button type="button" onClick={closeDialog}>{translate("settings.cancel")}</Button></div>
+          <div className="flex justify-end gap-2"><Button type="button" onClick={closeDialog}>{translate("tokens.done")}</Button></div>
         </div> : <form className="grid gap-3" onSubmit={(event) => void create(event)}>
           <label>{translate("tokens.presetLabel")}<select value={preset} onChange={(event) => choosePreset(event.target.value as TokenPreset)}>
             {tokenPresets.map((item) => <option key={item} value={item}>{translate(`tokens.preset.${item}`)}</option>)}

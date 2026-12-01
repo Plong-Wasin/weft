@@ -2061,6 +2061,8 @@ export const th: Record<keyof typeof en, string> = {
   "tokens.expiredAt": "หมดอายุเมื่อ",
   "tokens.daemonRevoked": "เพิกถอนข้อมูลรับรอง Daemon เดิมแล้ว และหยุด Runtime พร้อมส่งคำขอให้ Run ที่กำลังทำงานหยุดแล้ว",
   "tokens.add": "เพิ่มโทเค็น",
+  "tokens.close": "ปิด",
+  "tokens.done": "เสร็จสิ้น",
   "tokens.empty": "คุณยังไม่มีโทเค็น API",
   "tokens.created": "สร้างเมื่อ",
   "tokens.expiry": "หมดอายุ",

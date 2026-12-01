@@ -1,0 +1,36 @@
+import { expect, test } from "bun:test";
+import { CORE_AI_TOOLS, buildAiTools, settledParts, toolSearchAvailable, withToolSearch } from "../src/ai";
+
+const env = { AI_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key" };
+const tools = () => buildAiTools({} as never, { userId: "u", workspaceId: "w", chatId: "c", mode: "build", allowAutopilot: false }) as Record<string, { providerOptions?: Record<string, { deferLoading?: boolean }> }>;
+
+test("tool search is available for openai and anthropic unless AI_TOOL_SEARCH is off", () => {
+  expect(toolSearchAvailable({})).toBe(true);
+  expect(toolSearchAvailable({ AI_PROVIDER: "anthropic" })).toBe(true);
+  expect(toolSearchAvailable({ AI_TOOL_SEARCH: "OFF" })).toBe(false);
+  expect(toolSearchAvailable({ AI_PROVIDER: "other" })).toBe(false);
+});
+
+test("every core tool exists, stays loaded, and the rest are deferred behind tool_search", () => {
+  const all = tools();
+  for (const name of CORE_AI_TOOLS) expect(all[name]).toBeDefined();
+  const wrapped = withToolSearch(all, env) as Record<string, { providerOptions?: Record<string, { deferLoading?: boolean }> }>;
+  expect(wrapped.tool_search).toBeDefined();
+  for (const name of CORE_AI_TOOLS) expect(wrapped[name]!.providerOptions?.anthropic?.deferLoading).toBeUndefined();
+  const deferred = Object.keys(all).filter((name) => wrapped[name]!.providerOptions?.anthropic?.deferLoading === true);
+  expect(deferred.length).toBe(Object.keys(all).length - CORE_AI_TOOLS.length);
+});
+
+test("an openai chat defers under the openai key", () => {
+  const wrapped = withToolSearch(tools(), { AI_PROVIDER: "openai", OPENAI_API_KEY: "test-key" }) as Record<string, { providerOptions?: Record<string, { deferLoading?: boolean }> }>;
+  expect(wrapped.create_wiki_page!.providerOptions?.openai?.deferLoading).toBe(true);
+});
+
+test("web search stays loaded", () => {
+  const wrapped = withToolSearch({ ...tools(), web_search: {} }, env) as Record<string, { providerOptions?: unknown }>;
+  expect(wrapped.web_search!.providerOptions).toBeUndefined();
+});
+
+test("a stopped answer keeps only settled tool parts", () => {
+  expect(settledParts([{ type: "tool-tool_search", state: "input-available" }, { type: "text" }]).map((part) => part.type)).toEqual(["text"]);
+});

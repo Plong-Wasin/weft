@@ -123,7 +123,7 @@
   :where(label:has(> :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="range"], [type="file"]), select, [data-slot="textarea"]))) { @apply grid gap-1 text-13 font-medium text-muted-foreground; }
   :where(button:not([class])) { @apply rounded-lg border border-border bg-card px-3 py-1.5 text-14 font-medium text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground; }
   .search { @apply relative w-full max-w-md; }
-  .search-results { @apply absolute inset-x-0 z-30 mt-1 max-h-80 list-none overflow-auto rounded-lg border border-border bg-card p-1 shadow-lg; }
+  .search-results { @apply absolute inset-x-0 z-30 mt-1 max-h-80 list-none overflow-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md; }
   .search-results > li { @apply flex flex-col px-2 py-1; }
 }
 

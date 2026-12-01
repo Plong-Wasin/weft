@@ -46,11 +46,17 @@ export function createRunModel(model: LanguageModel): RunModel {
       const result = await generateText({
         model, system: request.system, messages: toModelMessages(request.messages),
         tools: Object.fromEntries(request.tools.map((entry) => [entry.name, tool({ description: entry.description, inputSchema: jsonSchema(entry.inputSchema as never) })])),
+        // A Run resends its whole history on every step. Anthropic caches only behind an explicit breakpoint; OpenAI caches the repeated prefix by itself and the key keeps one Run on one cache.
+        providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } }, openai: { promptCacheKey: request.runId } },
       }).catch((error: unknown) => { throw isNetworkFailure(error) ? new RunModelNetworkError(error instanceof Error ? error.message : "Network error") : error; });
       return {
         text: result.text || null,
         toolCalls: result.toolCalls.map((call) => ({ id: call.toolCallId, name: call.toolName, input: call.input })),
-        usage: { inputTokens: result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0 },
+        // The SDK's inputTokens includes the cached part; the Run keeps the plain part and the cache reads and writes apart.
+        usage: {
+          inputTokens: result.usage.inputTokenDetails.noCacheTokens ?? result.usage.inputTokens ?? 0, outputTokens: result.usage.outputTokens ?? 0,
+          cacheReadTokens: result.usage.inputTokenDetails.cacheReadTokens ?? 0, cacheCreationTokens: result.usage.inputTokenDetails.cacheWriteTokens ?? 0,
+        },
       };
     },
   };

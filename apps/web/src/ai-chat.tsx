@@ -207,6 +207,13 @@ function AnswerActions({ text, workspace, onRegenerate }: { text: string; worksp
 
 export type SidecarContext = { type: "work_item" | "wiki_page"; id: string; title: string };
 
+/** How much of an answer's input the provider served from its cache. Nothing when the provider reported no input tokens. */
+function CacheLine({ usage }: { usage?: { inputTokens: number; cacheReadTokens: number } }) {
+  if (!usage || usage.inputTokens <= 0) return null;
+  const percent = Math.round((usage.cacheReadTokens / usage.inputTokens) * 100);
+  return <p data-testid="ai-cache" className="m-0 text-12 text-muted-foreground">{translate("ai.cache").replace("{read}", formatNumber(usage.cacheReadTokens)).replace("{total}", formatNumber(usage.inputTokens)).replace("{percent}", String(percent))}</p>;
+}
+
 function Thoughts({ steps }: { steps: string[] }) {
   return <details className="group text-14 text-muted-foreground">
     <summary className="flex cursor-pointer list-none items-center gap-1"><span>{translate("ai.thoughts")}</span><ChevronRight aria-hidden size={12} className="transition-transform group-open:rotate-90" /></summary>
@@ -425,6 +432,7 @@ export function Conversation({ workspace, chatId, initial, initialMode = "build"
             {sources.length > 0 && <Sources sources={sources} />}
             {ids.length > 0 && <ProposalSet ids={ids} refreshKey={messages.length} workspaceId={workspace.id} slug={workspace.slug} onResolved={last ? continueAfterConfirmations : undefined} />}
             {text && !(last && busy) && <AnswerActions text={text} workspace={workspace} onRegenerate={last && lastUser ? () => send(textOf(lastUser)) : undefined} />}
+            {!(last && busy) && <CacheLine usage={(message.metadata as { usage?: { inputTokens: number; cacheReadTokens: number } } | undefined)?.usage} />}
           </li>;
         })}
         {busy && <li data-testid="ai-working" role="status" className="flex items-center gap-2 text-14 text-muted-foreground">

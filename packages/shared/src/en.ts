@@ -612,6 +612,7 @@ export const en = {
     "ai.stop": "Stop",
     "ai.sendInterrupt": "Stop the answer and send this",
     "ai.working": "Working…",
+    "ai.cache": "Input cache: {read} of {total} tokens ({percent}%)",
     "ai.mode": "Chat mode",
     "ai.mode.ask": "Ask",
     "ai.mode.build": "Build",

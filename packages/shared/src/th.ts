@@ -614,6 +614,7 @@ export const th: Record<keyof typeof en, string> = {
   "ai.stop": "หยุด",
   "ai.sendInterrupt": "หยุดคำตอบแล้วส่งข้อความนี้",
   "ai.working": "กำลังทำงาน…",
+  "ai.cache": "แคชอินพุต: {read} จาก {total} โทเคน ({percent}%)",
   "ai.mode": "โหมดแชต",
   "ai.mode.ask": "ถาม (Ask)",
   "ai.mode.build": "สร้าง (Build)",
